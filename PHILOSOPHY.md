@@ -92,26 +92,22 @@ Case 里只存人类和 Agent 都能直接阅读与 diff 的纯文本 / Markdown
 
 ---
 
-## 4. 极简接口契约：五个原语
+## 4. 引擎原语与语义层 MCP 适配
 
-Folio 的操作面收敛为 **5 个正交原语**，统一覆盖 Case、`Index`、`Golden Order` 与所有自由文件，避免工具数量膨胀：
+底层文档读写引擎只需要 **5 个正交原语**（`list / search / read / write / append`），负责通用存储、全文检索、乐观锁 CAS、版本快照与只追加锁：
 
-1. **`list`**
-   - 不指定 Case：按状态、标签等过滤列出 Case 列表（只返回标题、状态、更新时间等轻量元数据）。
-   - 指定 Case：列出该 Case 内的文件清单与 revision。
-2. **`search`**
-   - 支持跨 Case 或限定单 Case 的全文检索，返回命中片段与定位，供按需 `read`。
-3. **`read`**
-   - 读取 Case 的 `Index`、`Golden Order` 或任意文件正文；支持大文档分页读取，以及按 `revision` 读取任意历史快照。
-4. **`write`**
-   - 新建 Case（自动初始化 `Index` 与 `Golden Order`）。
-   - 更新 `Index`：按节（section）增量更新，必有核心节不可删除，防止写坏封面结构。
-   - 创建或编辑自由文件：支持全文写入与局部补丁（edits），已有文件更新必须携带 `expected_revision`（CAS）；变更 Case 状态（如 `active` → `paused` / `completed` / `archived`）同样经 `write` 显式完成。
-5. **`append`**
-   - 专用于 `Golden Order`（只可 `append`，拒绝通过 `write` 原地覆盖或删除）。
-   - 服务端自动生成日期与单调递增编号 `#n`，校验 `supersedes` 引用的旧编号确实存在。
+1. **`list`**：列出 Case（仅返回轻量元数据），或列出某个 Case 内的文件清单与 revision。
+2. **`search`**：跨 Case 或限定单 Case 全文检索，返回命中片段与定位，供按需 `read`。
+3. **`read`**：读取 `Index`、`Golden Order` 或任意自由文件（支持大文档分页与按 `revision` 读历史快照）。
+4. **`write`**：新建 Case、更新 `Index`、创建/局部编辑自由文件或显式变更 Case 状态（已有文档更新必带 `expected_revision` CAS）。
+5. **`append`**：只追加写入，服务端自动生成日期与单调递增编号 `#n`，并校验 `supersedes` 引用合法性。
 
-*(注：具体协议形态——MCP 工具、REST API 还是 CLI 命令——属于实现层选择，只要语义与写门不变量一致即可。)*
+**语义层 MCP 适配**：直接面向 Agent 暴露工具时，不必原样照搬泛化的引擎原语，而是在其上做一层薄语义适配——把一等公民的契约直接编码进工具名与参数形状里。例如：
+
+- 不暴露泛化的 `append(any_file)`，而是暴露语义明确的 **`add_golden_order`**（`Golden Order` 只允许经此追加，拒绝 `write` 覆盖或删除）；
+- 对 `Index` 暴露按节更新的语义接口，让模型天然只改需要更新的节、不会意外破坏封面结构。
+
+底层引擎保持极简通用，语义层 MCP 贴合 Case 协作心智——既不让工具数量膨胀，又把误用空间压缩到最小。
 
 ---
 

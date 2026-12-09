@@ -21,20 +21,20 @@
 
 其余材料（调研、方案、证据、过程记录、草稿等）全部自由命名、按需读写，互不阻塞。
 
-## 五个原语与两层交付
+## 引擎原语与两层交付
 
 Folio 不做客户端运行时 Hook、Compact Gate 或轮次催促，而是清晰地分成两层对外交付：
 
-1. **MCP（硬契约与读写原语）**：提供极简外部存储接口，由服务端守住 `Index`、`Golden Order` 只追加与并发 CAS 等硬不变量。
+1. **MCP（语义层适配 + 写门硬契约）**：底层文档引擎提供 5 个通用原语（`list / search / read / write / append`）；面向 Agent 的 MCP 语义层在其上做极薄适配，把一等公民的规则直接固化进工具形状（例如暴露专用 `add_golden_order` 而不是泛化的 `append`，确保 `Golden Order` 只可追加、无法误用）。
 2. **轻量 Plugin（Skill 最佳实践）**：不绑运行时钩子，只负责分发 Skill，教外部 Agent 如何用好 Folio——例如怎么把人类的约束与意志整理、理解、对齐后再写入 `Golden Order`，怎么维护最终态 `Index` 与交接。
 
-| 原语 | 职责 |
-|---|---|
-| `list` | 列出 Case，或列出某个 Case 内的文件清单 |
-| `search` | 跨 Case 或单 Case 内全文检索 |
-| `read` | 读取 Case 的 `Index`、`Golden Order` 或任意文件（支持分页与历史版本） |
-| `write` | 新建 Case、按最终态更新 `Index`、创建或局部编辑普通文件（带乐观锁 CAS） |
-| `append` | 专用于只追加的 `Golden Order`（支持自动编号与声明取代旧条目） |
+| 引擎原语 | 底层职责 | 语义层 MCP 适配示例 |
+|---|---|---|
+| `list` | 列出 Case 或 Case 内文件清单 | 列表与状态筛选 |
+| `search` | 跨 Case 或单 Case 全文检索 | 按需定位片段 |
+| `read` | 读取 `Index`、`Golden Order` 或任意文件（含分页/历史） | 渐进读取 |
+| `write` | 新建 Case、更新 `Index`、读写自由文件（带 CAS） | 如 `update_index`（按节更新最终态）与自由文件写入 |
+| `append` | 只追加写入（自动编号、校验 `supersedes`） | 如 `add_golden_order`（专用于只追加的 `Golden Order`） |
 
 ## 文档
 
