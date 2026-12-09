@@ -38,4 +38,5 @@ Folio 不做客户端运行时 Hook、Compact Gate 或轮次催促，而是清�
 
 ## 文档
 
-- [PHILOSOPHY.md](./PHILOSOPHY.md) — 第一性原理、设计哲学、接口契约与使用的方法论
+- [PHILOSOPHY.md](./PHILOSOPHY.md) — 第一性原理、设计哲学与使用的方法论
+- [SPEC.md](./SPEC.md) — 对外 API、引擎 5 原语、语义层 MCP 工具面与文档读写契约（存储无关）
