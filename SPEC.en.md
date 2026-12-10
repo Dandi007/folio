@@ -142,7 +142,7 @@ Domain failures return normal MCP tool errors (`isError: true`) with a structure
 
 ## 6. Thin Skill Plugin Contract (Best Practices Layer)
 
-The client side ships **no runtime hooks** (no SessionStart injection, PreCompact gates, Stop nudges, or session bindings)—only a lightweight Plugin distributing Skills that teach semantic good taste:
+The client side is runtime-agnostic and ships a lightweight Plugin distributing Skills that teach semantic good taste:
 
 1. **One Case per effort**: check `folio_list` / `folio_search` first and reuse existing Cases; never create a Case for one-off chat.
 2. **Distill & align before `folio_add_golden_order`**: never dump raw chat transcripts; synthesize human constraints, intent, trade-offs, and rationale, align on them, then append with key quotes and provenance. Keep agent inferences and open questions in `Index` or Free Docs.

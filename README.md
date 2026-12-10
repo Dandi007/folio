@@ -23,11 +23,11 @@
 
 ## 四层架构
 
-Folio 不做客户端运行时 Hook、Compact Gate 或轮次催促，整体收敛为清晰的 4 层：
+Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 解耦：
 
 1. **哲学层**：核心问题定义（Case + `Index` / `Golden Order` 两个一等公民）、设计哲学与协作方法论——这是不变的内核，也是人类唯一需要长期维护的部分。
 2. **MCP（语义层）**：面向 Agent 的极薄语义适配，把一等公民规则直接固化进工具名与参数形状（例如暴露专用的 `add_golden_order` 而不是泛化的 `append`，确保 `Golden Order` 只可追加、无法误用）。
-3. **Plugin（Skill）**：不挂重型运行时钩子，只负责分发 Skill 最佳实践，教外部 Agent 如何把 Folio 用好——例如将人类的约束与意志整理、理解、对齐后再写入 `Golden Order`，交接时按最终态刷新 `Index`。
+3. **Plugin（Skill）**：分发 Skill 最佳实践，教外部 Agent 如何把 Folio 用好——例如将人类的约束与意志整理、理解、对齐后再写入 `Golden Order`，交接时按最终态刷新 `Index`。
 4. **底层引擎**：极简通用的 5 原语（`list / search / read / write / append`）+ 乐观锁 CAS、版本快照与全文检索；存储底座完全解耦（SQLite / MongoDB 等皆可替换）。
 
 | 底层引擎原语 | 底层职责 | MCP 语义层适配示例 |

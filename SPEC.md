@@ -142,7 +142,7 @@
 
 ## 6. 轻量 Skill Plugin 契约（最佳实践层）
 
-客户端不提供任何运行时 Hook（不做 SessionStart 注入、PreCompact 拦截、Stop 催促或 Session 绑定），仅通过一个轻量 Plugin 分发 Skill，负责把**语义层的好品味**教给外部 Agent：
+客户端与具体 Agent Runtime 解耦，仅通过一个轻量 Plugin 分发 Skill，负责把**语义层的好品味**教给外部 Agent：
 
 1. **一事一 Case**：先 `folio_list` / `folio_search` 查已有 Case，能复用就不重复建；不为单轮闲聊建档。
 2. **`Golden Order` 先对齐再写入**：不机械逐字转储聊天记录；提炼人类的真实意图、红线、取舍与判断依据，理解对齐后再调 `folio_add_golden_order`（带关键原话与出处）。Agent 自己的推断与未决问题放 `Index` 或自由文件，绝不冒充人类定论。
