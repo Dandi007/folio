@@ -42,10 +42,10 @@
 
 ### 1.3 自由文件（Free Docs）
 
-除 `Index` 与 `Golden Order` 之外，Case 下所有其他文件均为**自由文件**：
+除 `Index` 与 `Golden Order` 之外，Case 下所有其他文件均为**自由文件**。Case 是**平铺的单层文件夹**，不允许嵌套多级子目录（详见 [ADR-0004](../adr/0004-flat-case-and-llm-ergonomic-edits.md)）：
 
-- **标识**：`<case_id>/<path>`（`path` 为 Case 内相对路径，可含 `/` 分层，如 `context.md`、`research/survey.md`、`history.md`）。
-- **路径安全**：`path` 长度 ≤ 512，禁止 `\`、控制字符、空段、`.` 与 `..`。
+- **标识**：`<case_id>/<filename>`（平铺单层文件名，如 `context.md`、`survey.md`、`history.md`）。
+- **文件名安全**：`filename` 长度 ≤ 255，**禁止 `/`**、`\`、控制字符，且不能为 `.` 或 `..`。
 - **命名与格式**：完全自由，服务端不强加任何模板或章节校验。
 - **纯文本边界**：UTF-8 纯文本，单文档上限 `8 MiB`。图片、录屏、压缩包等大二进制不进文档库，可上传外部对象存储后在元数据中记 `url` + `sha256`，正文只写一句说明。
 - **独立版本**：每份自由文件拥有独立的 `revision`，并发修改互不阻塞。
@@ -71,10 +71,10 @@
 
 | 原语 | 语义与关键参数 | 返回要点 |
 |---|---|---|
-| `list` | 不传 `case_id`：按 `status` / `tag` / `limit` / `cursor` 列 Case；传 `case_id`：列该 Case 内所有文件（含 `golden-order.md`）。 | 轻量条目：`id / title(或 path) / status / revision / bytes / updated_at` |
-| `search` | 按 `q`（全文检索）+ 可选 `case_id` / `status` / `limit` 检索。 | 命中列表：`case_id / path(或 index) / title / revision / bytes / snippet` |
-| `read` | 读 `Index`（不传 `path`）或指定 `path`；支持 `offset / limit`（默认 12,000 字符，上限 64,000）与 `at_revision`。 | 完整元数据 + `body` + `total_chars / offset / next_offset` |
-| `write` | 新建 Case（`scaffold=true` 时同步初始化 `Index` 与空 `golden-order.md`）；按 `sections` 更新 `Index` 或改 `title/status/tags`；创建或更新自由文件（支持局部 `edits: [{old, new}]` 或整篇 `body`）；软删自由文件。 | 写入回执：`id / revision / updated_at / replayed` + 可选 `warnings`（如空节提示） |
-| `append` | 向只追加文档追加结构化条目（服务端原子编号 `#n`、日期、校验 `supersedes`）。 | 写入回执：`id / revision / entry(#n) / updated_at / replayed` |
+| `list` | 不传 `case_id`：按 `status` / `tag` / `limit` / `cursor` 列 Case；传 `case_id`：一次列出该 Case 内所有平铺文件（含 `golden-order.md`）。 | 轻量条目：`id / title(或 filename) / status / revision / lines / bytes / updated_at` |
+| `search` | 按 `q`（全文检索）+ 可选 `case_id` / `status` / `limit` 检索。 | 命中列表：`case_id / filename(或 index) / line / snippet / revision / lines / bytes` |
+| `read` | 读 `Index`（不传 `filename`）或指定 `filename`；支持行号区间 `start_line / end_line`（1-based，含首尾，默认上限 400 行或 32 KiB）与 `at_revision`。 | 完整元数据 + 带行号 `body` + `total_lines / start_line / end_line / has_more` |
+| `write` | 新建 Case（`scaffold=true` 时同步初始化 `Index` 与空 `golden-order.md`）；按 `sections` 更新 `Index` 或改 `title/status/tags`；创建/覆盖自由文件（`body`）或局部精准编辑（`edits: [{old, new}]`）；软删自由文件。 | 写入回执：`id / revision / lines / bytes / updated_at / replayed` + 可选 `warnings`（回执直接携带新 `revision`，写后可连续编辑无需重读） |
+| `append` | 向只追加文档追加结构化条目（服务端原子编号 `#n`、日期、校验 `supersedes`）。 | 写入回执：`id / revision / entry(#n) / lines / updated_at / replayed` |
 
 面向 Agent 的语义层适配见 **[spec/mcp.md](./mcp.md)**。

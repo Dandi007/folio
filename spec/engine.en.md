@@ -42,10 +42,10 @@ Every Case has **two and only two First-Class Citizens** protected by hard serve
 
 ### 1.3 Free Docs
 
-Every other file inside a Case is a **Free Doc**:
+Every other file inside a Case is a **Free Doc**. A Case is a **flat, single-level folder**—nested subdirectories are forbidden (see [ADR-0004](../adr/0004-flat-case-and-llm-ergonomic-edits.en.md)):
 
-- **Identity**: `<case_id>/<path>` (`path` is Case-relative and may use `/` subdirectories, e.g. `context.md`, `research/survey.md`, `history.md`).
-- **Path safety**: `path` ≤ 512 chars; disallows `\`, control characters, empty segments, `.`, and `..`.
+- **Identity**: `<case_id>/<filename>` (flat single-level filename such as `context.md`, `survey.md`, `history.md`).
+- **Filename safety**: `filename` ≤ 255 chars; **forbids `/`**, `\`, control characters, `.`, and `..`.
 - **Naming & format**: completely free; the server imposes no templates or heading rules.
 - **Plain-text boundary**: UTF-8 text ≤ `8 MiB`. Binaries (images, videos, archives) do not enter the document store; upload them to external object storage and store `url` + `sha256` in metadata with a brief text note.
 - **Independent revisions**: every Free Doc has its own `revision`, so concurrent edits to different files never block each other.
@@ -71,10 +71,10 @@ The document engine converges on **5 orthogonal primitives**. Following **Progre
 
 | Primitive | Semantics & Key Parameters | Return Highlights |
 |---|---|---|
-| `list` | Without `case_id`: list Cases filtered by `status` / `tag` / `limit` / `cursor`. With `case_id`: list all files in that Case (including `golden-order.md`). | Lightweight rows: `id / title(or path) / status / revision / bytes / updated_at` |
-| `search` | Full-text query `q` with optional `case_id` / `status` / `limit`. | Hits: `case_id / path(or index) / title / revision / bytes / snippet` |
-| `read` | Read `Index` (omit `path`) or a specific `path`; supports `offset / limit` (default 12,000 chars, max 64,000) and `at_revision`. | Full metadata + `body` + `total_chars / offset / next_offset` |
-| `write` | Create Case (`scaffold=true` initializes `Index` and empty `golden-order.md`); update `Index` via `sections` or update `title/status/tags`; create/update Free Docs (`edits: [{old, new}]` or full `body`); soft-delete Free Docs. | Receipt: `id / revision / updated_at / replayed` + optional `warnings` (e.g. empty section) |
-| `append` | Append structured entry to an append-only doc (atomic `#n`, date, `supersedes` validation). | Receipt: `id / revision / entry(#n) / updated_at / replayed` |
+| `list` | Without `case_id`: list Cases filtered by `status` / `tag` / `limit` / `cursor`. With `case_id`: list all flat files in that Case in one shot (including `golden-order.md`). | Lightweight rows: `id / title(or filename) / status / revision / lines / bytes / updated_at` |
+| `search` | Full-text query `q` with optional `case_id` / `status` / `limit`. | Hits: `case_id / filename(or index) / line / snippet / revision / lines / bytes` |
+| `read` | Read `Index` (omit `filename`) or a specific `filename`; supports 1-based inclusive line ranges `start_line / end_line` (default cap 400 lines or 32 KiB) and `at_revision`. | Full metadata + line-numbered `body` + `total_lines / start_line / end_line / has_more` |
+| `write` | Create Case (`scaffold=true` initializes `Index` and empty `golden-order.md`); update `Index` via `sections` or update `title/status/tags`; create/overwrite Free Docs (`body`) or apply targeted `edits: [{old, new}]`; soft-delete Free Docs. | Receipt: `id / revision / lines / bytes / updated_at / replayed` + optional `warnings` (returns fresh `revision` so consecutive edits need no re-read) |
+| `append` | Append structured entry to an append-only doc (atomic `#n`, date, `supersedes` validation). | Receipt: `id / revision / entry(#n) / lines / updated_at / replayed` |
 
 For the agent-facing semantic layer, see **[spec/mcp.en.md](./mcp.en.md)**.

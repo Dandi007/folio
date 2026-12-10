@@ -7,19 +7,19 @@
 
 ---
 
-## 1. Tool Inventory (8 Tools; Read-Only Credentials Expose Only the First 3)
+## 1. Tool Inventory (9 Tools; Read-Only Credentials Expose Only the First 3)
 
 ### 1.1 Read & Discovery (3 tools, read-only safe)
 
 1. **`folio_list`**
    - Input: `case_id?`, `status?`, `tag?`, `limit?`, `cursor?`
-   - Behavior: lists Cases when `case_id` is omitted; lists all files (with `revision` and `bytes`) when `case_id` is provided.
+   - Behavior: lists Cases when `case_id` is omitted; lists all flat files inside the Case in one shot (with `revision`, `lines`, and `bytes`) when `case_id` is provided.
 2. **`folio_search`**
    - Input: `q` (required), `case_id?`, `status?`, `limit?`
-   - Behavior: full-text search across or within a Case, returning lightweight hits and `snippet`.
+   - Behavior: full-text search across or within a Case, returning lightweight hits with `filename`, **matching `line` number**, `snippet`, and `revision` for immediate targeted reading or editing.
 3. **`folio_read`**
-   - Input: `case_id` (required), `path?` (omit for `Index`; `"golden-order.md"` for Golden Order; any path for Free Docs), `at_revision?`, `offset?`, `limit?`
-   - Behavior: paginated read of current content or any historical revision snapshot.
+   - Input: `case_id` (required), `filename?` (omit for `Index`; `"golden-order.md"` for Golden Order; any flat filename for Free Docs), `start_line?`, `end_line?` (1-based inclusive), `at_revision?`
+   - Behavior: reads a line-numbered slice or historical revision snapshot (returning `total_lines` and `has_more`) without forcing full-file loads.
 
 ### 1.2 Case & First-Class Writes (3 tools)
 
@@ -33,14 +33,17 @@
    - Input: `case_id` (required), `title` (single-line summary, required), `quote` (key human quote, required), `source?` (provenance such as session/message ID or timestamp), `points?` (aligned bullet points), `supersedes?` (array of superseded `#n` positive integers), `request_id?`
    - Behavior: dedicated append-only entry writer for `golden-order.md`. **No generic `append` tool is exposed**, keeping semantics unmistakable.
 
-### 1.3 Free Doc Writes (2 tools)
+### 1.3 Free Doc Writes & Edits (3 tools, matching native LLM `Write / Edit` habits)
 
 7. **`folio_write_doc`**
-   - Input: `case_id` (required), `path` (required, `"golden-order.md"` forbidden), `expected_revision?` (omit on create; required on update), `body?`, `edits?` (`[{old, new}]`), `meta?` (e.g. binary pointer `url` / `sha256`), `request_id?`
-   - Behavior: creates or updates a Free Doc. `body` and `edits` are mutually exclusive; prefer `edits` for targeted updates.
-8. **`folio_delete_doc`**
-   - Input: `case_id` (required), `path` (required, `"golden-order.md"` forbidden), `expected_revision` (required), `request_id?`
-   - Behavior: soft-deletes a Free Doc (snapshots preserved; recreating the same path later continues incrementing `revision`).
+   - Input: `case_id` (required), `filename` (required, flat filename—`/` and `"golden-order.md"` forbidden), `body` (required), `expected_revision?` (omit on create; required on full overwrite), `meta?` (e.g. binary pointer `url` / `sha256`), `request_id?`
+   - Behavior: creates a Free Doc or replaces its full content; receipt returns the fresh `revision / lines / bytes` so follow-up edits need no re-read.
+8. **`folio_edit_doc`**
+   - Input: `case_id` (required), `filename` (required, `/` and `"golden-order.md"` forbidden), `expected_revision` (required), `edits` (`[{old, new}]`, required, surgical exact replacement), `request_id?`
+   - Behavior: targeted partial edit aligned with LLM native `Edit` habits. Receipt returns fresh `revision / lines / bytes` for consecutive edits without re-reading; ambiguity errors return matching line numbers directly.
+9. **`folio_delete_doc`**
+   - Input: `case_id` (required), `filename` (required, `/` and `"golden-order.md"` forbidden), `expected_revision` (required), `request_id?`
+   - Behavior: soft-deletes a Free Doc (snapshots preserved; recreating the same filename later continues incrementing `revision`).
 
 ---
 
@@ -61,15 +64,15 @@ Domain failures return normal MCP tool errors (`isError: true`) with a structure
 
 | Code | Trigger | Agent Self-Correction |
 |---|---|---|
-| `NOT_FOUND` | Case, file, or `at_revision` does not exist | Verify `case_id` or `path` via `folio_list` |
+| `NOT_FOUND` | Case, file, or `at_revision` does not exist | Verify `case_id` or `filename` via `folio_list` |
 | `REVISION_CONFLICT` | `expected_revision` does not match current revision | Call `folio_read`, merge concurrent changes, retry with a new `request_id` |
 | `IDEMPOTENCY_CONFLICT` | Reused `request_id` with a different payload | Use a fresh `request_id` for changed content |
-| `APPEND_ONLY` | Attempted `folio_write_doc` / `folio_delete_doc` on `golden-order.md` | Use `folio_add_golden_order` instead |
+| `APPEND_ONLY` | Attempted `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` on `golden-order.md` | Use `folio_add_golden_order` instead |
 | `INDEX_SECTION_REQUIRED` | Attempted to delete a required `Index` section | Pass `""` to clear content; `null` is not allowed |
 | `INDEX_SECTION_HEADING` | Unfenced `#` or `##` heading inside an `Index` section body | Use `###` or deeper inside section bodies |
 | `SUPERSEDES_NOT_FOUND` | Referenced `#n` in `supersedes` does not exist | Read `golden-order.md` to verify existing entry numbers |
-| `EDIT_NOT_FOUND` / `EDIT_AMBIGUOUS` | `edits[].old` matched 0 or multiple locations | Add surrounding lines for a unique match, or re-read first |
-| `INVALID_INPUT` | Invalid path, length exceeded, missing required field, > 8 MiB, etc. | Fix the indicated field per error details |
+| `EDIT_NOT_FOUND` / `EDIT_AMBIGUOUS` | `edits[].old` matched 0 or multiple locations (`EDIT_AMBIGUOUS` includes matching line numbers) | Add surrounding context using the returned line numbers without re-reading the whole file |
+| `INVALID_INPUT` | Filename contains `/`, length exceeded, missing required field, > 8 MiB, etc. | Fix the indicated field per error details |
 | `FORBIDDEN` | Invalid token, write attempted with read-only token, or cross-tenant access | Stop writing and report insufficient permissions |
 
 ---
@@ -80,9 +83,9 @@ Any Folio server implementation (SQLite, MongoDB, or third-party) must pass thes
 
 1. **Case & scaffold**: `folio_create_case` creates `revision=1` `Index` (with all required sections pinned at top) and empty `golden-order.md`.
 2. **`Index` write gate**: partial `sections` updates preserve untouched sections; `null` deletes optional sections but returns `INDEX_SECTION_REQUIRED` for required sections; unfenced `##` returns `INDEX_SECTION_HEADING` while fenced `##` is allowed.
-3. **`Golden Order` append-only**: `folio_add_golden_order` auto-numbers `#1`, `#2`; `supersedes: [1]` succeeds, `supersedes: [99]` returns `SUPERSEDES_NOT_FOUND`; `folio_write_doc` / `folio_delete_doc` targeting `golden-order.md` return `APPEND_ONLY`.
-4. **Free Docs & targeted edits**: nested paths (e.g. `research/a.md`) work, `../escape.md` is rejected; `edits` replaces exact unique matches and returns `EDIT_NOT_FOUND` / `EDIT_AMBIGUOUS` otherwise.
+3. **`Golden Order` append-only**: `folio_add_golden_order` auto-numbers `#1`, `#2`; `supersedes: [1]` succeeds, `supersedes: [99]` returns `SUPERSEDES_NOT_FOUND`; `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` targeting `golden-order.md` return `APPEND_ONLY`.
+4. **Flat Free Docs & consecutive no-reread edits**: flat filenames (e.g. `survey.md`) work while nested paths (`research/a.md`, `../escape.md`) are rejected; after `folio_write_doc`, two consecutive `folio_edit_doc` calls succeed using receipt `revision` values without re-reading; `EDIT_AMBIGUOUS` returns matching line numbers.
 5. **CAS & idempotency**: stale `expected_revision` returns `REVISION_CONFLICT`; repeated `request_id` with identical payload returns `replayed: true` without incrementing `revision`; changed payload returns `IDEMPOTENCY_CONFLICT`.
-6. **Versioning & soft-delete revival**: `folio_read(at_revision=1)` returns the historical snapshot; soft-deleted Free Docs disappear from `folio_list` and continue incrementing `revision` if recreated at the same path.
-7. **Explicit status & progressive disclosure**: writing Free Docs or appending `Golden Order` on a `paused` Case keeps `status="paused"`; `folio_list` / `folio_search` omit full bodies; long `folio_read` paginates with `next_offset`.
+6. **Versioning & soft-delete revival**: `folio_read(at_revision=1)` returns the historical snapshot; soft-deleted Free Docs disappear from `folio_list` and continue incrementing `revision` if recreated with the same filename.
+7. **Explicit status & line-based progressive disclosure**: writing Free Docs or appending `Golden Order` on a `paused` Case keeps `status="paused"`; `folio_list` / `folio_search` omit full bodies and `folio_search` returns matching line numbers; `folio_read(start_line, end_line)` returns line-numbered slices and `has_more`.
 8. **Tenant & read-only isolation**: cross-tenant reads/writes are denied; read-only credentials omit write tools from `tools/list` and return `FORBIDDEN` if write tools are invoked directly.
