@@ -42,5 +42,8 @@ Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 解耦：
 
 ## 文档
 
-- [PHILOSOPHY.md](./PHILOSOPHY.md)（[English](./PHILOSOPHY.en.md)）— 第一性原理、设计哲学与使用的方法论
-- [SPEC.md](./SPEC.md)（[English](./SPEC.en.md)）— 对外 API、引擎 5 原语、语义层 MCP 工具面与文档读写契约（存储无关）
+- [PHILOSOPHY.md](./PHILOSOPHY.md)（[English](./PHILOSOPHY.en.md)）— 哲学层：第一性原理、核心模型与方法论
+- [spec/engine.md](./spec/engine.md)（[English](./spec/engine.en.md)）— 底层引擎规范：数据模型、写门不变量与 5 原语（存储无关）
+- [spec/mcp.md](./spec/mcp.md)（[English](./spec/mcp.en.md)）— MCP 语义层规范：8 工具面、错误码与黑盒一致性清单
+- [spec/skill.md](./spec/skill.md)（[English](./spec/skill.en.md)）— Plugin（Skill）契约：最佳实践边界与 4 条核心纪律
+- [adr/README.md](./adr/README.md)（[English](./adr/README.en.md)）— 架构决策记录（ADR）：关键取舍与背后原因

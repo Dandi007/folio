@@ -42,5 +42,8 @@ Folio is runtime-agnostic and organized cleanly into 4 layers:
 
 ## Documentation
 
-- [PHILOSOPHY.en.md](./PHILOSOPHY.en.md) ([简体中文](./PHILOSOPHY.md)) — First principles, design philosophy, and methodology
-- [SPEC.en.md](./SPEC.en.md) ([简体中文](./SPEC.md)) — Storage-agnostic v1 API, 5 engine primitives, semantic MCP surface, and read/write contract
+- [PHILOSOPHY.en.md](./PHILOSOPHY.en.md) ([简体中文](./PHILOSOPHY.md)) — Philosophy layer: first principles, core model, and methodology
+- [spec/engine.en.md](./spec/engine.en.md) ([简体中文](./spec/engine.md)) — Underlying engine spec: data model, write-gate invariants, and 5 primitives (storage-agnostic)
+- [spec/mcp.en.md](./spec/mcp.en.md) ([简体中文](./spec/mcp.md)) — Semantic MCP spec: 8-tool surface, error codes, and black-box conformance checklist
+- [spec/skill.en.md](./spec/skill.en.md) ([简体中文](./spec/skill.md)) — Plugin (Skill) contract: best-practice boundaries and 4 core habits
+- [adr/README.en.md](./adr/README.en.md) ([简体中文](./adr/README.md)) — Architecture Decision Records (ADRs): key trade-offs and rationale

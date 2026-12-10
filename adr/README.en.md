@@ -1,0 +1,16 @@
+[简体中文](./README.md) | **English**
+
+# Architecture Decision Records (ADR)
+
+This directory records key design trade-offs behind Folio and why they were made.
+
+- **`README` / `PHILOSOPHY` / `spec/` describe only the final state**: always what Folio is today, free of historical back-and-forth.
+- **`adr/` is append-only**: records *why* each trade-off was chosen (Context → Decision → Consequences). If a decision is later reversed, add a new ADR that `Supersedes` it instead of editing history.
+
+## Index
+
+| ID | Title | Status |
+|---|---|---|
+| [0001](./0001-two-first-class-citizens.en.md) | Only Two First-Class Citizens per Case: `Index` and `Golden Order` | Accepted |
+| [0002](./0002-semantic-mcp-over-engine-primitives.en.md) | Separate 5 Engine Primitives from the Semantic MCP Surface | Accepted |
+| [0003](./0003-runtime-agnostic-thin-skill-plugin.en.md) | Stay Runtime-Agnostic with a Thin Skill-Only Plugin | Accepted |
