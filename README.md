@@ -21,14 +21,16 @@
 
 其余材料（调研、方案、证据、过程记录、草稿等）全部自由命名、按需读写，互不阻塞。
 
-## 引擎原语与两层交付
+## 四层架构
 
-Folio 不做客户端运行时 Hook、Compact Gate 或轮次催促，而是清晰地分成两层对外交付：
+Folio 不做客户端运行时 Hook、Compact Gate 或轮次催促，整体收敛为清晰的 4 层：
 
-1. **MCP（语义层适配 + 写门硬契约）**：底层文档引擎提供 5 个通用原语（`list / search / read / write / append`）；面向 Agent 的 MCP 语义层在其上做极薄适配，把一等公民的规则直接固化进工具形状（例如暴露专用 `add_golden_order` 而不是泛化的 `append`，确保 `Golden Order` 只可追加、无法误用）。
-2. **轻量 Plugin（Skill 最佳实践）**：不绑运行时钩子，只负责分发 Skill，教外部 Agent 如何用好 Folio——例如怎么把人类的约束与意志整理、理解、对齐后再写入 `Golden Order`，怎么维护最终态 `Index` 与交接。
+1. **哲学层**：核心问题定义（Case + `Index` / `Golden Order` 两个一等公民）、设计哲学与协作方法论——这是不变的内核，也是人类唯一需要长期维护的部分。
+2. **MCP（语义层）**：面向 Agent 的极薄语义适配，把一等公民规则直接固化进工具名与参数形状（例如暴露专用的 `add_golden_order` 而不是泛化的 `append`，确保 `Golden Order` 只可追加、无法误用）。
+3. **Plugin（Skill）**：不挂重型运行时钩子，只负责分发 Skill 最佳实践，教外部 Agent 如何把 Folio 用好——例如将人类的约束与意志整理、理解、对齐后再写入 `Golden Order`，交接时按最终态刷新 `Index`。
+4. **底层引擎**：极简通用的 5 原语（`list / search / read / write / append`）+ 乐观锁 CAS、版本快照与全文检索；存储底座完全解耦（SQLite / MongoDB 等皆可替换）。
 
-| 引擎原语 | 底层职责 | 语义层 MCP 适配示例 |
+| 底层引擎原语 | 底层职责 | MCP 语义层适配示例 |
 |---|---|---|
 | `list` | 列出 Case 或 Case 内文件清单 | 列表与状态筛选 |
 | `search` | 跨 Case 或单 Case 全文检索 | 按需定位片段 |
