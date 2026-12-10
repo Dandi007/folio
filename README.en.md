@@ -16,7 +16,7 @@ Read the full manifesto in **[PHILOSOPHY.en.md](./PHILOSOPHY.en.md)**.
 
 **Folio** is the system; each unit inside it is a **Case**—like a hardcover folder on your desk holding everything about one matter.
 
-A **Case** can contain any number of files with completely free naming and formatting, with **two and only two First-Class Citizens**:
+A **Case** is a **flat, single-level folder** (no nested subdirectories). It can contain any number of files with completely free naming and formatting, with **two and only two First-Class Citizens**:
 
 - **`Index`** (the cover): always written in **final state**. Anyone opening the Case immediately sees the goal, current status, next steps, open questions, and material directory—without digging through chat logs.
 - **`Golden Order`** (the human-intent ledger—named after the Golden Order in *Elden Ring*): strictly **append-only**. Records explicit human intent, constraints, decisions, and corrections with original quotes and provenance. Past entries are never mutated; changing direction means appending a new entry that supersedes an earlier one.
@@ -44,6 +44,6 @@ Folio is runtime-agnostic and organized cleanly into 4 layers:
 
 - [PHILOSOPHY.en.md](./PHILOSOPHY.en.md) ([简体中文](./PHILOSOPHY.md)) — Philosophy layer: first principles, core model, and methodology
 - [spec/engine.en.md](./spec/engine.en.md) ([简体中文](./spec/engine.md)) — Underlying engine spec: data model, write-gate invariants, and 5 primitives (storage-agnostic)
-- [spec/mcp.en.md](./spec/mcp.en.md) ([简体中文](./spec/mcp.md)) — Semantic MCP spec: 8-tool surface, error codes, and black-box conformance checklist
+- [spec/mcp.en.md](./spec/mcp.en.md) ([简体中文](./spec/mcp.md)) — Semantic MCP spec: tool surface, error codes, and black-box conformance checklist
 - [spec/skill.en.md](./spec/skill.en.md) ([简体中文](./spec/skill.md)) — Plugin (Skill) contract: best-practice boundaries and 4 core habits
 - [adr/README.en.md](./adr/README.en.md) ([简体中文](./adr/README.md)) — Architecture Decision Records (ADRs): key trade-offs and rationale

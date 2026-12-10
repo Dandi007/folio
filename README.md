@@ -16,7 +16,7 @@
 
 **Folio** 是整个体系，里面的每一个聚合单元叫做一个 **Case**——就像桌面上一只硬壳文件夹，装着「这一件事」的全部材料。
 
-每个 **Case** 底下可以包含任意多个文件，命名与格式完全自由；但有且只有 **两个一等公民（First-Class Citizens）**：
+每个 **Case** 本质是一只**平铺的单层文件夹**（不允许嵌套多级目录），底下可以包含任意多个文件，命名与格式完全自由；但有且只有 **两个一等公民（First-Class Citizens）**：
 
 - **`Index`**（封面）：永远保持**最终态**。谁打开这个 Case，第一眼就能看清目标、当前状态、下一步、未决项与材料目录，不需要翻几十页聊天记录。
 - **`Golden Order`**（人类意图底账——命名取自于《艾尔登法环》中的黄金律法）：只追加（append-only）。记录人类的明确诉求、拍板与纠偏，保留原话与出处，不可原地篡改；改主意靠追加新条目取代旧条目。
@@ -44,6 +44,6 @@ Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 解耦：
 
 - [PHILOSOPHY.md](./PHILOSOPHY.md)（[English](./PHILOSOPHY.en.md)）— 哲学层：第一性原理、核心模型与方法论
 - [spec/engine.md](./spec/engine.md)（[English](./spec/engine.en.md)）— 底层引擎规范：数据模型、写门不变量与 5 原语（存储无关）
-- [spec/mcp.md](./spec/mcp.md)（[English](./spec/mcp.en.md)）— MCP 语义层规范：8 工具面、错误码与黑盒一致性清单
+- [spec/mcp.md](./spec/mcp.md)（[English](./spec/mcp.en.md)）— MCP 语义层规范：工具面、错误码与黑盒一致性清单
 - [spec/skill.md](./spec/skill.md)（[English](./spec/skill.en.md)）— Plugin（Skill）契约：最佳实践边界与 4 条核心纪律
 - [adr/README.md](./adr/README.md)（[English](./adr/README.en.md)）— 架构决策记录（ADR）：关键取舍与背后原因

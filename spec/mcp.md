@@ -7,19 +7,19 @@
 
 ---
 
-## 1. 工具清单（共 8 个；只读凭据仅暴露前 3 个）
+## 1. 工具清单（共 9 个；只读凭据仅暴露前 3 个）
 
 ### 1.1 读与发现（3 个，只读安全）
 
 1. **`folio_list`**
    - 入参：`case_id?`、`status?`、`tag?`、`limit?`、`cursor?`
-   - 行为：未传 `case_id` 时列 Case；传 `case_id` 时列该 Case 的全部文件清单（含 `revision` 与 `bytes`）。
+   - 行为：未传 `case_id` 时列 Case；传 `case_id` 时一次列出该 Case 的全部平铺文件清单（含 `revision`、`lines` 与 `bytes`）。
 2. **`folio_search`**
    - 入参：`q`（必填）、`case_id?`、`status?`、`limit?`
-   - 行为：跨 Case 或限定单 Case 全文检索，返回轻量命中与 `snippet`。
+   - 行为：跨 Case 或限定单 Case 全文检索，返回轻量命中（含 `filename`、**命中行号 `line`**、`snippet` 与 `revision`），便于直接局部读取或编辑。
 3. **`folio_read`**
-   - 入参：`case_id`（必填）、`path?`（省略时读 `Index`；传 `"golden-order.md"` 读 Golden Order；传其他路径读自由文件）、`at_revision?`、`offset?`、`limit?`
-   - 行为：按需分页读取正文或历史快照。
+   - 入参：`case_id`（必填）、`filename?`（省略时读 `Index`；传 `"golden-order.md"` 读 Golden Order；传其他平铺文件名读自由文件）、`start_line?`、`end_line?`（1-based 闭区间）、`at_revision?`
+   - 行为：按行号区间读取带行号的正文或历史快照（返回 `total_lines` 与 `has_more`），不逼模型拉取全文。
 
 ### 1.2 Case 与一等公民写入（3 个）
 
@@ -33,14 +33,17 @@
    - 入参：`case_id`（必填）、`title`（单行摘要，必填）、`quote`（人类关键原话，必填）、`source?`（来源定位，如 session/msg ID 或时间）、`points?`（对齐后的要点数组）、`supersedes?`（被取代的旧条目正整数编号数组）、`request_id?`
    - 行为：专用于向 `golden-order.md` 追加带编号条目。**不暴露泛化的 `append` 工具**，确保模型一眼明确语义、无法误用。
 
-### 1.3 自由文件写入（2 个）
+### 1.3 自由文件写入与编辑（3 个，贴合模型 `Write / Edit` 肌肉记忆）
 
 7. **`folio_write_doc`**
-   - 入参：`case_id`（必填）、`path`（必填，禁止 `"golden-order.md"`）、`expected_revision?`（创建时省略，更新已有文件时必填）、`body?`、`edits?`（`[{old, new}]`，局部精确替换）、`meta?`（如二进制指针 `url` / `sha256`）、`request_id?`
-   - 行为：新建或更新自由文件。`body` 与 `edits` 二选一；已有文件优先用 `edits` 局部修改。
-8. **`folio_delete_doc`**
-   - 入参：`case_id`（必填）、`path`（必填，禁止 `"golden-order.md"`）、`expected_revision`（必填）、`request_id?`
-   - 行为：软删除自由文件（历史快照保留；之后若再次创建同名路径，在同一文档线上继续递增 `revision`）。
+   - 入参：`case_id`（必填）、`filename`（必填，平铺文件名，禁止 `/` 与 `"golden-order.md"`）、`body`（必填）、`expected_revision?`（创建时省略，整篇覆盖已有文件时必填）、`meta?`（如二进制指针 `url` / `sha256`）、`request_id?`
+   - 行为：新建自由文件或整篇替换；回执返回最新 `revision / lines / bytes`，后续连续编辑无需重读。
+8. **`folio_edit_doc`**
+   - 入参：`case_id`（必填）、`filename`（必填，禁止 `/` 与 `"golden-order.md"`）、`expected_revision`（必填）、`edits`（`[{old, new}]`，必填，精准局部替换）、`request_id?`
+   - 行为：顺应大模型原生 `Edit` 直觉的局部精准修改。回执返回最新 `revision / lines / bytes`，支持连续多次编辑免重读；多处命中时报错并直接返回匹配的行号列表。
+9. **`folio_delete_doc`**
+   - 入参：`case_id`（必填）、`filename`（必填，禁止 `/` 与 `"golden-order.md"`）、`expected_revision`（必填）、`request_id?`
+   - 行为：软删除自由文件（历史快照保留；之后若再次创建同名文件，在同一文档线上继续递增 `revision`）。
 
 ---
 
@@ -61,15 +64,15 @@
 
 | 错误码 | 触发场景 | Agent 自纠建议 |
 |---|---|---|
-| `NOT_FOUND` | Case、文件或指定 `at_revision` 不存在 | 用 `folio_list` 核对 `case_id` 或 `path` |
+| `NOT_FOUND` | Case、文件或指定 `at_revision` 不存在 | 用 `folio_list` 核对 `case_id` 或 `filename` |
 | `REVISION_CONFLICT` | `expected_revision` 与当前版本不匹配 | 先 `folio_read` 拿最新正文与 `revision`，合并并发改动后换新 `request_id` 重试 |
 | `IDEMPOTENCY_CONFLICT` | 复用同一 `request_id` 但请求载荷不同 | 修改内容时使用新的 `request_id` |
-| `APPEND_ONLY` | 试图用 `folio_write_doc` / `folio_delete_doc` 改删 `golden-order.md` | 改用 `folio_add_golden_order` 追加新条目 |
+| `APPEND_ONLY` | 试图用 `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` 改删 `golden-order.md` | 改用 `folio_add_golden_order` 追加新条目 |
 | `INDEX_SECTION_REQUIRED` | 试图删除 `Index` 必有核心节 | 清空内容请传空字符串 `""`，不能传 `null` |
 | `INDEX_SECTION_HEADING` | `Index` 节正文在代码块外包含 `#` / `##` 标题 | 节内分层改用 `###` 及以下 |
 | `SUPERSEDES_NOT_FOUND` | `supersedes` 引用的 `#n` 编号不存在 | 先读 `golden-order.md` 核对已有条目编号 |
-| `EDIT_NOT_FOUND` / `EDIT_AMBIGUOUS` | `edits[].old` 在正文中未命中或命中多处 | 补足上下文行确保唯一匹配，或重读后重试 |
-| `INVALID_INPUT` | 路径非法、超长、缺必填字段、超 8 MiB 等 | 按返回字段提示修正参数 |
+| `EDIT_NOT_FOUND` / `EDIT_AMBIGUOUS` | `edits[].old` 在正文中未命中或命中多处（`EDIT_AMBIGUOUS` 附带命中行号列表） | 依据返回行号补足上下文行确保唯一匹配，无需全量重读 |
+| `INVALID_INPUT` | 文件名含 `/`、超长、缺必填字段、超 8 MiB 等 | 按返回字段提示修正参数 |
 | `FORBIDDEN` | 凭据无效、只读凭据尝试写入或跨租户访问 | 停止写入并报告权限不足 |
 
 ---
@@ -80,9 +83,9 @@
 
 1. **Case 与骨架**：`folio_create_case` 生成 `revision=1` 的 `Index`（含全部必有核心节置顶）与空 `golden-order.md`。
 2. **`Index` 写门**：按节局部更新保留未提及的节；传 `null` 删除非必有节成功、删除必有节返 `INDEX_SECTION_REQUIRED`；节内代码块外写 `##` 返 `INDEX_SECTION_HEADING`、代码块内写 `##` 放行。
-3. **`Golden Order` 只追加**：`folio_add_golden_order` 自动生成 `#1`、`#2`；`supersedes: [1]` 成功、`supersedes: [99]` 返 `SUPERSEDES_NOT_FOUND`；`folio_write_doc` / `folio_delete_doc` 指向 `golden-order.md` 均返 `APPEND_ONLY`。
-4. **自由文件与局部编辑**：支持子路径（如 `research/a.md`），拒绝 `../escape.md`；`edits` 精确替换成功、未命中返 `EDIT_NOT_FOUND`、多处命中返 `EDIT_AMBIGUOUS`。
+3. **`Golden Order` 只追加**：`folio_add_golden_order` 自动生成 `#1`、`#2`；`supersedes: [1]` 成功、`supersedes: [99]` 返 `SUPERSEDES_NOT_FOUND`；`folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` 指向 `golden-order.md` 均返 `APPEND_ONLY`。
+4. **平铺自由文件与连续免重读编辑**：允许平铺文件名（如 `survey.md`），拒绝含 `/` 的多级路径（如 `research/a.md`、`../escape.md`）；`folio_write_doc` 后直接拿回执 `revision` 连续两次 `folio_edit_doc` 成功；`EDIT_AMBIGUOUS` 返回命中行号列表。
 5. **并发 CAS 与幂等**：旧 `expected_revision` 返 `REVISION_CONFLICT`；同 `request_id` 同载荷返回 `replayed: true` 且 `revision` 不递增；同 `request_id` 换载荷返 `IDEMPOTENCY_CONFLICT`。
-6. **版本快照与软删复活**：`folio_read(at_revision=1)` 返回历史快照；软删自由文件后 `folio_list` 不可见，再创建同名路径继续递增 `revision`。
-7. **显式状态与渐进披露**：对 `paused` Case 写文件或追加 `Golden Order` 后 `status` 仍为 `paused`；`folio_list` / `folio_search` 不返回文档全文；长文 `folio_read` 正确分页（`next_offset`）。
+6. **版本快照与软删复活**：`folio_read(at_revision=1)` 返回历史快照；软删自由文件后 `folio_list` 不可见，再创建同名文件继续递增 `revision`。
+7. **显式状态与行号渐进披露**：对 `paused` Case 写文件或追加 `Golden Order` 后 `status` 仍为 `paused`；`folio_list` / `folio_search` 不返回文档全文且 `folio_search` 返回命中行号；`folio_read(start_line, end_line)` 正确返回带行号的区间正文与 `has_more`。
 8. **租户与只读隔离**：跨租户不可见不可写；只读凭据 `tools/list` 不含写工具，强调写工具返 `FORBIDDEN`。

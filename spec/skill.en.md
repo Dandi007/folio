@@ -30,6 +30,6 @@
    - Whenever a phase advances or work changes hands, call `folio_update_index` to rewrite current status and next steps in final state.
    - Never stack "Previously X / Latest Y" narratives on `Index`; move superseded process context into a Free Doc if worth keeping.
 
-4. **Progressive disclosure—respect context budgets**
-   - On onboarding, call `folio_read` on `Index` (and relevant `Golden Order` entries) first, then read or search only the Free Docs needed for the immediate action.
-   - Reuse already-loaded context instead of routinely re-reading everything.
+4. **Progressive disclosure & no redundant re-reads**
+   - On onboarding, call `folio_read` on `Index` (and relevant `Golden Order` entries) first, then use `folio_search` line numbers and `folio_read(start_line, end_line)` to load only needed slices of Free Docs.
+   - Reuse the fresh `revision` returned by every write/edit receipt for consecutive edits instead of routinely re-reading the full file.

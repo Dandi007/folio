@@ -37,7 +37,7 @@ There is a crisp boundary here:
 Why **Folio** for the system and **Case** for each unit inside it?
 
 - **Folio** evokes a hardcover folder—restrained, orderly, built to hold the complete archive of one effort.
-- **Case** is the aggregation unit for one effort inside Folio. A Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, notes, drafts—organized however fits the work).
+- **Case** is the aggregation unit for one effort inside Folio—conceptually a **flat, single-level folder** (no nested subdirectories). `case_id + filename` is the unique coordinate; a Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, notes, drafts—organized however fits the work).
 
 Inside a Case, there are **two and only two First-Class Citizens** protected by hard server-side contracts:
 
@@ -48,7 +48,7 @@ Everything else is a free document. **Only the two non-negotiables are first-cla
 
 ---
 
-## 3. Five Design Principles
+## 3. Six Design Principles
 
 ### 3.1 Runtime-Agnostic: Smart Contract + Thin Skill
 
@@ -91,6 +91,14 @@ Once an effort involves humans and multiple agents, concurrent writes are the no
 Cases store plain text / Markdown that both humans and agents can read and diff directly. Large binaries (screenshots, videos, archives) stay in external object storage and are referenced by URL and checksum.
 
 The logical model is decoupled from physical storage: SQLite or local files for single-user simplicity, or a multi-tenant network service with token auth for teams. Swapping the backend does not change the philosophy or contract.
+
+### 3.6 LLM-Ergonomic File Interface
+
+Modern LLMs are deeply trained on `Read (line ranges) / Write / Edit (targeted replacement) / Search (line-numbered hits)`. Folio's read/write surface deliberately aligns with these native habits so agents are never forced to re-read an entire file just to make a small edit:
+
+- **Flat single-level addressing**: no nested subdirectories inside a Case; one `list` reveals everything with zero path ambiguity.
+- **No re-read after write**: every write/edit receipt returns the updated `revision` and line count, enabling consecutive edits without redundant full reads (re-reading only on concurrent conflict).
+- **Line-first reading & surgical edits**: line-range reads, line-numbered search snippets, first-class targeted edits, and actionable ambiguity errors reporting matching line numbers.
 
 ---
 

@@ -14,3 +14,4 @@
 | [0001](./0001-two-first-class-citizens.md) | 每个 Case 仅设 `Index` 与 `Golden Order` 两个一等公民 | Accepted |
 | [0002](./0002-semantic-mcp-over-engine-primitives.md) | 底层引擎 5 原语与语义层 MCP 适配分离 | Accepted |
 | [0003](./0003-runtime-agnostic-thin-skill-plugin.md) | 客户端保持 Runtime 无关，仅提供轻量 Skill Plugin | Accepted |
+| [0004](./0004-flat-case-and-llm-ergonomic-edits.md) | Case 平铺单层文件与顺应大模型直觉的读写编辑接口 | Accepted |
