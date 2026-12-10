@@ -1,0 +1,16 @@
+**简体中文** | [English](./README.en.md)
+
+# 架构决策记录（ADR）
+
+本目录记录 Folio 演进过程中的关键设计取舍与背后的原因。
+
+- **`README` / `PHILOSOPHY` / `spec/` 只写最终态**：永远描述「当下是什么」，不夹杂历史纠偏过程；
+- **`adr/` 只增不改**：记录「为什么做这个取舍」（Context → Decision → Consequences）；若未来推翻某条决策，新增一条 ADR 标明 `Supersedes`，不原地篡改旧记录。
+
+## 索引
+
+| 编号 | 标题 | 状态 |
+|---|---|---|
+| [0001](./0001-two-first-class-citizens.md) | 每个 Case 仅设 `Index` 与 `Golden Order` 两个一等公民 | Accepted |
+| [0002](./0002-semantic-mcp-over-engine-primitives.md) | 底层引擎 5 原语与语义层 MCP 适配分离 | Accepted |
+| [0003](./0003-runtime-agnostic-thin-skill-plugin.md) | 客户端保持 Runtime 无关，仅提供轻量 Skill Plugin | Accepted |

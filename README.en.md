@@ -2,7 +2,7 @@
 
 # Folio
 
-> An externalized context archive for human–AI collaboration: gather everything evolving around one effort into a **Case**—always ready to hand off, impossible to let rot.
+> An externalized context archive for human–AI collaboration: gather everything evolving around one effort into a **Case**—always ready to hand off, resilient against context rot.
 
 **This repository is first a philosophy and contract, and only secondarily a reference implementation. In this repository, what the human maintains is essentially only the documentation.**
 
@@ -19,16 +19,18 @@ Read the full manifesto in **[PHILOSOPHY.en.md](./PHILOSOPHY.en.md)**.
 A **Case** can contain any number of files with completely free naming and formatting, with **two and only two First-Class Citizens**:
 
 - **`Index`** (the cover): always written in **final state**. Anyone opening the Case immediately sees the goal, current status, next steps, open questions, and material directory—without digging through chat logs.
-- **`Golden Order`** (the human-intent ledger): strictly **append-only**. Records explicit human intent, constraints, decisions, and corrections with original quotes and provenance. Past entries are never mutated; changing direction means appending a new entry that supersedes an earlier one.
+- **`Golden Order`** (the human-intent ledger—named after the Golden Order in *Elden Ring*): strictly **append-only**. Records explicit human intent, constraints, decisions, and corrections with original quotes and provenance. Past entries are never mutated; changing direction means appending a new entry that supersedes an earlier one.
 
 All other documents (research, designs, evidence, notes, drafts) are free-form, read and written on demand without blocking one another.
 
-## Engine Primitives & Two-Layer Delivery
+## Four-Layer Architecture
 
-Folio avoids client-side runtime hooks, compact gates, and turn nudges, delivering cleanly in two layers:
+Folio is runtime-agnostic and organized cleanly into 4 layers:
 
-1. **MCP (Semantic Adapter + Write-Gate Contract)**: The underlying document engine exposes 5 general primitives (`list / search / read / write / append`). The semantic MCP layer adds a thin adapter on top, encoding first-class rules directly into tool shapes (for example, exposing a dedicated `add_golden_order` instead of a generic `append`, so `Golden Order` is append-only by construction).
-2. **Thin Plugin (Skill Best Practices)**: Zero runtime hooks—just a lightweight plugin distributing Skills that teach external agents how to use Folio well (e.g., distilling, understanding, and aligning human constraints and intent before appending to `Golden Order`, and refreshing the final-state `Index` on handoff).
+1. **Philosophy Layer**: The problem framing (Case + `Index` / `Golden Order` as the two first-class citizens), design philosophy, and methodology—the invariant core and the only part the human needs to maintain long-term.
+2. **MCP (Semantic Layer)**: A thin semantic adapter for agents that encodes first-class rules directly into tool names and parameter shapes (e.g., exposing a dedicated `add_golden_order` instead of a generic `append`, so `Golden Order` is append-only by construction).
+3. **Plugin (Skill)**: A lightweight plugin distributing Skills that teach external agents how to use Folio well (e.g., distilling, understanding, and aligning human constraints and intent before appending to `Golden Order`, and refreshing the final-state `Index` on handoff).
+4. **Underlying Engine**: 5 minimal, general primitives (`list / search / read / write / append`) plus optimistic concurrency (CAS), version snapshots, and full-text search; completely storage-agnostic (SQLite, MongoDB, etc. are interchangeable).
 
 | Engine Primitive | Underlying Role | Semantic MCP Adaptation Example |
 |---|---|---|
@@ -40,4 +42,8 @@ Folio avoids client-side runtime hooks, compact gates, and turn nudges, deliveri
 
 ## Documentation
 
-- [PHILOSOPHY.en.md](./PHILOSOPHY.en.md) ([简体中文](./PHILOSOPHY.md)) — First principles, design philosophy, interface contract, and methodology
+- [PHILOSOPHY.en.md](./PHILOSOPHY.en.md) ([简体中文](./PHILOSOPHY.md)) — Philosophy layer: first principles, core model, and methodology
+- [spec/engine.en.md](./spec/engine.en.md) ([简体中文](./spec/engine.md)) — Underlying engine spec: data model, write-gate invariants, and 5 primitives (storage-agnostic)
+- [spec/mcp.en.md](./spec/mcp.en.md) ([简体中文](./spec/mcp.md)) — Semantic MCP spec: 8-tool surface, error codes, and black-box conformance checklist
+- [spec/skill.en.md](./spec/skill.en.md) ([简体中文](./spec/skill.md)) — Plugin (Skill) contract: best-practice boundaries and 4 core habits
+- [adr/README.en.md](./adr/README.en.md) ([简体中文](./adr/README.md)) — Architecture Decision Records (ADRs): key trade-offs and rationale

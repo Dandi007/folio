@@ -36,13 +36,13 @@ There is a crisp boundary here:
 
 Why **Folio** for the system and **Case** for each unit inside it?
 
-- **Folio** evokes a hardcover folder—restrained, orderly, built to hold the complete dossier of one effort rather than a generic desktop folder where everything gets dumped.
+- **Folio** evokes a hardcover folder—restrained, orderly, built to hold the complete archive of one effort.
 - **Case** is the aggregation unit for one effort inside Folio. A Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, notes, drafts—organized however fits the work).
 
 Inside a Case, there are **two and only two First-Class Citizens** protected by hard server-side contracts:
 
 1. **`Index` (the cover)**: the first page you see when opening a Case. Always written in **final state**—only what is true right now: goal, current status, next steps, open questions, and material directory.
-2. **`Golden Order` (the human-intent ledger)**: strictly **append-only**. Records explicit human intent, constraints, trade-offs, and corrections with original quotes and provenance; never mutated or deleted in place.
+2. **`Golden Order` (the human-intent ledger—named after the Golden Order in *Elden Ring*)**: strictly **append-only**. Records explicit human intent, constraints, trade-offs, and corrections with original quotes and provenance; never mutated or deleted in place.
 
 Everything else is a free document. **Only the two non-negotiables are first-class citizens (preserving "current truth" and "undistorted human intent"), leaving everything else free**—the minimal necessary constraint.
 
@@ -50,12 +50,12 @@ Everything else is a free document. **Only the two non-negotiables are first-cla
 
 ## 3. Five Design Principles
 
-### 3.1 Dumb Client, Smart Contract + Thin Skill Plugin
+### 3.1 Runtime-Agnostic: Smart Contract + Thin Skill
 
-Folio does not try to control the agent's execution loop on the client side: no CLI lifecycle hooks, session bindings, compact gates, or turn nudges. The system splits cleanly into two layers:
+Folio is completely decoupled from any specific agent runtime and does not intervene in the client's execution loop, placing its guardrails cleanly in two places:
 
-- **MCP Layer (Hard Contract)**: exposes minimal primitives whose server-side interface shapes enforce the non-negotiables—e.g. `Golden Order` is append-only, required `Index` sections cannot be deleted, and updates to existing files require optimistic concurrency (`expected_revision`). Violations are rejected with clear guidance.
-- **Plugin / Skill Layer (Best Practices)**: a lightweight plugin carrying only Skills (no heavy runtime hooks) that teaches external agents how to use Folio well—for instance, distilling, understanding, and aligning human constraints and intent before appending to `Golden Order`, knowing when to create a Case, when to refresh `Index`, and how to separate human decisions from agent inferences.
+- **Semantic MCP Layer (Hard Contract)**: built on top of the 5 engine primitives, enforcing non-negotiables through server-side interface shapes—e.g. `Golden Order` is append-only, required `Index` sections cannot be deleted, and updates to existing files require optimistic concurrency (`expected_revision`). Violations are rejected with clear guidance.
+- **Plugin / Skill Layer (Best Practices)**: a lightweight plugin distributing Skills that teach external agents how to use Folio well—for instance, distilling, understanding, and aligning human constraints and intent before appending to `Golden Order`, knowing when to create a Case, when to refresh `Index`, and how to separate human decisions from agent inferences.
 
 **Server-side MCP contracts prevent structural rot; lightweight Skills guide semantic quality**—clean separation, zero runtime coupling.
 
@@ -133,7 +133,7 @@ Even the cleanest tool turns into a junk drawer without discipline. Working with
 Knowing what not to build matters as much as knowing what to build. Folio explicitly does **not** aim to be:
 
 - **An agent runtime or orchestration framework**: no multi-agent scheduling, continuation loops, or compaction triggers.
-- **A heavy client-side hook plugin**: no dependency on runtime-specific hooks (PreCompact gates, Stop nudges, session bindings); the client side only distributes lightweight Skill best practices.
+- **Tied to any specific agent runtime**: any MCP-capable client works out of the box; the client side only distributes lightweight Skill best practices.
 - **A black-box auto-memory extractor**: no silent background compression of every turn into unverifiable vector fragments.
 - **A general file drive or binary store**: no large binaries or media blobs.
 - **An over-templated bureaucracy**: beyond the two first-class citizens (`Index` and `Golden Order`), no rigid naming or formatting rules on other files.
