@@ -16,29 +16,30 @@
 
 **Folio** 是整个体系，里面的每一个聚合单元叫做一个 **Case**——就像桌面上一只硬壳文件夹，装着「这一件事」的全部材料。
 
-每个 **Case** 本质是一只**平铺的单层文件夹**（不允许嵌套多级目录），底下可以包含任意多个文件，命名与格式完全自由；但有且只有 **两个一等公民（First-Class Citizens）**：
+每个 **Case** 本质是一只**平铺的单层文件夹**（不允许嵌套多级目录），底下可以包含任意多个文件，命名与格式完全自由；但有且只有 **三个一等公民（First-Class Citizens）**：
 
-- **`Index`**（封面）：永远保持**最终态**。谁打开这个 Case，第一眼就能看清目标、当前状态、下一步、未决项与材料目录，不需要翻几十页聊天记录。
-- **`Golden Order`**（人类意图底账——命名取自于《艾尔登法环》中的黄金律法）：只追加（append-only）。记录人类的明确诉求、拍板与纠偏，保留原话与出处，不可原地篡改；改主意靠追加新条目取代旧条目。
+- **`Index`**（封面）：一页纸的**最终态**总览与目录。谁打开这个 Case，第一眼就能看清目标、当前状态、下一步、未决项与材料索引，不需要翻几十页聊天记录。
+- **`Golden Order`**（人类意图底账——命名取自于《艾尔登法环》中的黄金律法）：只追加（append-only）。记录经整理、理解、对齐后的人类约束、意志与取舍，保留原话与出处，不可原地篡改；改主意靠追加新条目取代旧条目。
+- **`History`**（过程账本）：只追加（append-only）。按一个个带编号的 chunk 记录阶段进展、里程碑与被取代的历史；作为最终态文档的记账兜底，平时不需通读，溯源时按需检索。
 
-其余材料（调研、方案、证据、过程记录、草稿等）全部自由命名、按需读写，互不阻塞。
+其余自由文件（调研、方案、台账、草稿等）同样围绕各自主题维护**最新最准确的最终态**，按需读写，互不阻塞。
 
 ## 四层架构
 
 Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 解耦：
 
-1. **哲学层**：核心问题定义（Case + `Index` / `Golden Order` 两个一等公民）、设计哲学与协作方法论——这是不变的内核，也是人类唯一需要长期维护的部分。
-2. **MCP（语义层）**：面向 Agent 的极薄语义适配，把一等公民规则直接固化进工具名与参数形状（例如暴露专用的 `add_golden_order` 而不是泛化的 `append`，确保 `Golden Order` 只可追加、无法误用）。
-3. **Plugin（Skill）**：分发 Skill 最佳实践，教外部 Agent 如何把 Folio 用好——例如将人类的约束与意志整理、理解、对齐后再写入 `Golden Order`，交接时按最终态刷新 `Index`。
+1. **哲学层**：核心问题定义（Case + `Index` / `Golden Order` / `History` 三个一等公民）、设计哲学与协作方法论——这是不变的内核，也是人类唯一需要长期维护的部分。
+2. **MCP（语义层）**：面向 Agent 的极薄语义适配，把一等公民规则直接固化进工具名与参数形状（例如分别暴露 `folio_add_golden_order` 与 `folio_append_history`，确保两本底账各司其职、只可追加）。
+3. **Plugin（Skill）**：分发核心 Skill（如 `ckpt`）与最佳实践，教外部 Agent 如何把 Folio 用好——例如在阶段收口或交接时通过 `ckpt` 将认知中应外化的信息完整沉淀到 Case（整理对齐人类意志进 `Golden Order`、记账进 `History`、更新权威自由文件与一页纸 `Index`）。
 4. **底层引擎**：极简通用的 5 原语（`list / search / read / write / append`）+ 乐观锁 CAS、版本快照与全文检索；存储底座完全解耦（SQLite / MongoDB 等皆可替换）。
 
 | 底层引擎原语 | 底层职责 | MCP 语义层适配示例 |
 |---|---|---|
-| `list` | 列出 Case 或 Case 内文件清单 | 列表与状态筛选 |
-| `search` | 跨 Case 或单 Case 全文检索 | 按需定位片段 |
-| `read` | 读取 `Index`、`Golden Order` 或任意文件（含分页/历史） | 渐进读取 |
-| `write` | 新建 Case、更新 `Index`、读写自由文件（带 CAS） | 如 `update_index`（按节更新最终态）与自由文件写入 |
-| `append` | 只追加写入（自动编号、校验 `supersedes`） | 如 `add_golden_order`（专用于只追加的 `Golden Order`） |
+| `list` | 列出 Case（按最近更新倒序）或 Case 内平铺文件清单 | 列表与活跃时间筛选 |
+| `search` | 跨 Case 或单 Case 全文检索（含 `History` 溯源） | 按需定位行号与片段 |
+| `read` | 读取 `Index`、`Golden Order`、`History` 或任意文件（行号区间/历史） | 渐进读取 |
+| `write` | 新建 Case、更新 `Index`、读写与编辑自由文件（带 CAS） | 如 `folio_update_index`、`folio_write_doc`、`folio_edit_doc` |
+| `append` | 只追加写入（自动编号、校验 `supersedes`） | 如 `folio_add_golden_order` 与 `folio_append_history` |
 
 ## 文档
 

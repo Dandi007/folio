@@ -2,8 +2,8 @@
 
 # Folio Plugin（Skill）契约（v1）
 
-> 本规范定义 Folio 客户端侧的轻量 Plugin（Skill）职责边界与核心最佳实践。
-> 结构防腐化由 [MCP 服务端写门](./mcp.md) 保证；语义高质量与协作好品味由本层 Skill 引导（详见 [ADR-0003](../adr/0003-runtime-agnostic-thin-skill-plugin.md)）。
+> 本规范定义 Folio 客户端侧的轻量 Plugin（Skill）职责边界、核心 Skill **`ckpt`** 与最佳实践纪律。
+> 结构防腐化由 [MCP 服务端写门](./mcp.md) 保证；语义高质量与协作好品味由本层 Skill 引导（详见 [ADR-0003](../adr/0003-runtime-agnostic-thin-skill-plugin.md)、[ADR-0005](../adr/0005-history-ledger-ckpt-and-drop-status-enum.md)）。
 
 ---
 
@@ -14,22 +14,30 @@
 
 ---
 
-## 2. Skill 必须传达的四条核心实践
+## 2. 核心 Skill：`ckpt`（Checkpoint / Handover）
 
-1. **一事一 Case，不为一轮闲聊建档**
+Plugin 必须提供一个名为 **`ckpt`** 的核心 Skill——本质等同于 **Handover**，在阶段推进、准备切换 session 或移交下一位协作者时使用，引导 Agent 把**当前认知里应该外化进 Case 的全部信息完整、有序地 dump 进去**：
+
+1. **沉淀人类意志（`Golden Order`）**：提炼本轮新对齐的人类约束、目标与取舍（不含单次临时操作指令），经理解对齐后调用 `folio_add_golden_order` 追加（改主意用 `supersedes`）。
+2. **记录过程账本（`History`）**：将本阶段关键进展、实测结论与被取代的旧方案按 chunk 调用 `folio_append_history` 记账，确保历史脉络可检索可回溯。
+3. **更新权威事实（Free Docs）**：用 `folio_write_doc` / `folio_edit_doc` 刷新相关自由文件，确保**每一份自由文件都是对应主题最新最准确的最终态**。
+4. **刷新一页纸封面（`Index`）**：调用 `folio_update_index` 按最终态重写现状、下一步与材料索引，保持一页纸克制体积（若收到 `INDEX_TOO_LARGE` 警告，将细节拆分到自由文件）。
+
+---
+
+## 3. Skill 必须传达的四条日常纪律
+
+1. **一事一 Case，不为一轮闲聊或长期部门总账建单袋**
    - 开新工作前先 `folio_list` / `folio_search` 确认是否已有对应 Case；能复用就不重复建，避免碎片化。
-   - 仅当事项需要跨 session 续航、跨 Agent 协作或沉淀阶段产出时建 Case。
+   - 不把整个部门的无限期流水、原始大日志或无关事项塞进同一只 Case。
 
-2. **把人类的约束与意志整理、理解、对齐后再写入 `Golden Order`**
-   - `Golden Order` 不是原始聊天转储，也不是人说一句就机械抄录一句。
-   - Agent 应先提炼人类的真实诉求、红线、取舍与判断依据，在理解与对齐后再调用 `folio_add_golden_order`（附关键原话与可核实出处）。
-   - Agent 自己的推断、假设与未决问题写在 `Index` 或自由文件中，绝不冒充人类定论。
-   - 人类改主意时追加新条目并用 `supersedes` 指向旧编号，不试图修改历史。
+2. **`Golden Order` 高密度克制，严禁机械流水化**
+   - `Golden Order` 不是原始聊天转储，也不收录单次具体操作指令。
+   - 只沉淀经整理、理解、对齐后的约束、红线与判断依据（带关键原话与出处）；Agent 自己的推断与未决问题写在 `Index` 或自由文件中，绝不冒充人类定论。
 
-3. **阶段推进与交接即刷新 `Index` 最终态**
-   - 每次阶段推进或准备换人/换 session 接手时，调用 `folio_update_index` 按最终态重写现状与下一步。
-   - 不在 `Index` 上叠加「以前是 X / 最新是 Y」的历史叙事；被取代且值得留档的过程信息按需记入自由文件。
+3. **文档保持最终态，历史下沉到 `History`**
+   - 不论 `Index` 还是自由文件，都不叠加「以前是 X / 最新是 Y」的历史叙事；被取代且值得留档的内容统一下沉进 `History` chunk。
 
 4. **渐进读取与写后免重读，克制上下文**
-   - 首次接手时先 `folio_read` 读 `Index`（以及按需读相关 `Golden Order` 条目），再结合 `folio_search` 命中的行号与 `folio_read(start_line, end_line)` 局部按需读取自由文件。
+   - 首次接手时先 `folio_read` 读一页纸 `Index`（以及按需读相关 `Golden Order` 条目），再结合 `folio_search` 命中的行号与 `folio_read(start_line, end_line)` 局部按需读取自由文件；需要查历史因果链时再搜 `History`。
    - 每次写入或局部编辑后直接复用回执返回的最新 `revision` 连续修改，不因准备下一次编辑而例行全量重读。

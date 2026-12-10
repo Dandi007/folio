@@ -16,29 +16,30 @@ Read the full manifesto in **[PHILOSOPHY.en.md](./PHILOSOPHY.en.md)**.
 
 **Folio** is the system; each unit inside it is a **Case**—like a hardcover folder on your desk holding everything about one matter.
 
-A **Case** is a **flat, single-level folder** (no nested subdirectories). It can contain any number of files with completely free naming and formatting, with **two and only two First-Class Citizens**:
+A **Case** is a **flat, single-level folder** (no nested subdirectories). It can contain any number of files with completely free naming and formatting, with **three and only three First-Class Citizens**:
 
-- **`Index`** (the cover): always written in **final state**. Anyone opening the Case immediately sees the goal, current status, next steps, open questions, and material directory—without digging through chat logs.
-- **`Golden Order`** (the human-intent ledger—named after the Golden Order in *Elden Ring*): strictly **append-only**. Records explicit human intent, constraints, decisions, and corrections with original quotes and provenance. Past entries are never mutated; changing direction means appending a new entry that supersedes an earlier one.
+- **`Index`** (the cover): a one-page **final-state** overview and directory. Anyone opening the Case immediately sees the goal, current status, next steps, open questions, and material index—without digging through chat logs.
+- **`Golden Order`** (the human-intent ledger—named after the Golden Order in *Elden Ring*): strictly **append-only**. Records distilled, aligned human constraints, intent, and trade-offs with original quotes and provenance; never mutated in place.
+- **`History`** (the process ledger): strictly **append-only**. Records milestones, evolution, and superseded context in numbered chunks—acting as an audit trail so final-state documents stay lean and searchable when tracing why something changed.
 
-All other documents (research, designs, evidence, notes, drafts) are free-form, read and written on demand without blocking one another.
+All other free documents (research, designs, inventories, drafts) likewise maintain the **latest, most accurate final state** for their respective topics, read and written on demand without blocking one another.
 
 ## Four-Layer Architecture
 
 Folio is runtime-agnostic and organized cleanly into 4 layers:
 
-1. **Philosophy Layer**: The problem framing (Case + `Index` / `Golden Order` as the two first-class citizens), design philosophy, and methodology—the invariant core and the only part the human needs to maintain long-term.
-2. **MCP (Semantic Layer)**: A thin semantic adapter for agents that encodes first-class rules directly into tool names and parameter shapes (e.g., exposing a dedicated `add_golden_order` instead of a generic `append`, so `Golden Order` is append-only by construction).
-3. **Plugin (Skill)**: A lightweight plugin distributing Skills that teach external agents how to use Folio well (e.g., distilling, understanding, and aligning human constraints and intent before appending to `Golden Order`, and refreshing the final-state `Index` on handoff).
+1. **Philosophy Layer**: The problem framing (Case + `Index` / `Golden Order` / `History` as the three first-class citizens), design philosophy, and methodology—the invariant core and the only part the human needs to maintain long-term.
+2. **MCP (Semantic Layer)**: A thin semantic adapter for agents that encodes first-class rules directly into tool names and parameter shapes (e.g., separate `folio_add_golden_order` and `folio_append_history` tools so both ledgers stay append-only with distinct semantics).
+3. **Plugin (Skill)**: A lightweight plugin distributing core Skills (such as `ckpt`) and best practices that teach external agents how to use Folio well—dumping everything worth preserving into the Case on milestone or handoff (aligning human intent into `Golden Order`, logging history chunks, updating authoritative free docs, and refreshing the one-page `Index`).
 4. **Underlying Engine**: 5 minimal, general primitives (`list / search / read / write / append`) plus optimistic concurrency (CAS), version snapshots, and full-text search; completely storage-agnostic (SQLite, MongoDB, etc. are interchangeable).
 
 | Engine Primitive | Underlying Role | Semantic MCP Adaptation Example |
 |---|---|---|
-| `list` | List Cases or files inside a Case | Listing and status filtering |
-| `search` | Full-text search across or within Cases | Targeted snippet lookup |
-| `read` | Read `Index`, `Golden Order`, or any file (paged / historical) | Progressive disclosure |
-| `write` | Create a Case, update `Index`, write/edit free docs (with CAS) | e.g. `update_index` (section-level final-state) & free doc writes |
-| `append` | Append-only writes (auto-numbered, validates `supersedes`) | e.g. `add_golden_order` (dedicated to append-only `Golden Order`) |
+| `list` | List Cases (by recency) or flat files inside a Case | Listing and recency filtering |
+| `search` | Full-text search across or within Cases (including `History`) | Line-numbered snippet lookup |
+| `read` | Read `Index`, `Golden Order`, `History`, or any file (line ranges / revisions) | Progressive disclosure |
+| `write` | Create a Case, update `Index`, write/edit free docs (with CAS) | e.g. `folio_update_index`, `folio_write_doc`, `folio_edit_doc` |
+| `append` | Append-only writes (auto-numbered, validates `supersedes`) | e.g. `folio_add_golden_order` and `folio_append_history` |
 
 ## Documentation
 
