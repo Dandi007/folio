@@ -85,14 +85,26 @@ for spec in "${MUTANTS[@]}"; do
     echo "[mutation] SURVIVED ❌ ${name} — E2E FAILED TO CATCH THIS MUTANT!"
     SURVIVED=$((SURVIVED + 1))
   else
-    # Verify structured Vitest report actually executed tests and failed on assertion(s)
-    # rather than failing during docker build / compose startup.
+    # Verify structured Vitest report actually executed the targeted test file and failed on
+    # genuine test assertion(s) (not docker build error, compose failure, timeout, or ECONNREFUSED).
     if [[ -s "${MUTANT_JSON}" ]] && node -e '
       const fs = require("node:fs");
-      const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-      if (r.numTotalTests > 0 && r.numFailedTests > 0) process.exit(0);
-      process.exit(1);
-    ' "${MUTANT_JSON}" 2>/dev/null; then
+      const [jsonPath, expectedFile] = process.argv.slice(1);
+      const r = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+      if (!(r.numTotalTests > 0) || !(r.numFailedTests > 0)) process.exit(1);
+      const targetSuite = (r.testResults || []).find((tr) => typeof tr.name === "string" && tr.name.endsWith(expectedFile));
+      if (!targetSuite) process.exit(1);
+      const failedAssertions = (targetSuite.assertionResults || []).filter((a) => a.status === "failed");
+      if (failedAssertions.length === 0) process.exit(1);
+      const hasRealAssertionFailure = failedAssertions.some((a) =>
+        (a.failureMessages || []).some((m) =>
+          /AssertionError|expected/i.test(m) &&
+          !/ECONNREFUSED|ETIMEDOUT|Test timed out|fetch failed/i.test(m),
+        ),
+      );
+      if (!hasRealAssertionFailure) process.exit(1);
+      process.exit(0);
+    ' "${MUTANT_JSON}" "${test_file}" 2>/dev/null; then
       echo "[mutation] KILLED ✅ ${name}"
       KILLED=$((KILLED + 1))
     else

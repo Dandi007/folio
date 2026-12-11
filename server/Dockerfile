@@ -12,7 +12,6 @@ FROM node:24.22.1-bookworm-slim AS runtime
 
 WORKDIR /app
 ENV NODE_ENV=production \
-    FOLIO_HOST=0.0.0.0 \
     FOLIO_PORT=8080 \
     FOLIO_DB=/data/folio.db
 

@@ -247,10 +247,13 @@ run_migrate() {
     --input /fixtures/docstore-export.sample.json \
     --json)"
 
-  echo "[e2e] Phase C.4: Verifying streaming NDJSON migration parity in isolated temp DB..."
+  echo "[e2e] Phase C.4: Verifying streaming NDJSON migration parity (counts + SHA-256 content) in isolated temp DB..."
   dc "${proj}" exec -T folio-server node -e '
     const fs = require("node:fs");
     const cp = require("node:child_process");
+    const crypto = require("node:crypto");
+    const { DatabaseSync } = require("node:sqlite");
+    const sha = (s) => crypto.createHash("sha256").update(s || "", "utf8").digest("hex");
     const fixture = JSON.parse(fs.readFileSync("/fixtures/docstore-export.sample.json", "utf8"));
     const lines = [
       ...fixture.folders.map((f) => JSON.stringify({ kind: "folder", ...f })),
@@ -259,18 +262,39 @@ run_migrate() {
     fs.writeFileSync("/tmp/e2e-sample.ndjson", lines.join("\n") + "\n", "utf8");
     const r1 = JSON.parse(cp.execFileSync("node", ["dist/cli.js", "migrate-docstore", "--db", "/tmp/e2e-ndjson.db", "--input", "/tmp/e2e-sample.ndjson", "--json"], { encoding: "utf8" }));
     const r2 = JSON.parse(cp.execFileSync("node", ["dist/cli.js", "migrate-docstore", "--db", "/tmp/e2e-ndjson.db", "--input", "/tmp/e2e-sample.ndjson", "--json"], { encoding: "utf8" }));
+
+    // Verify actual SQLite persisted content (covers + all docs SHA-256) before deleting temp DB
+    const db = new DatabaseSync("/tmp/e2e-ndjson.db", { readOnly: true });
+    let contentOk = true;
+    for (const folder of fixture.folders) {
+      const idx = db.prepare("SELECT body FROM files WHERE tenant = ? AND case_id = ? AND filename = ? AND deleted = 0").get(folder.tenant, folder.id, "index.md");
+      if (!idx || sha(idx.body) !== sha(folder.body)) {
+        console.error("NDJSON cover SHA-256 mismatch:", folder.id);
+        contentOk = false;
+      }
+      const rows = db.prepare("SELECT filename, body FROM files WHERE tenant = ? AND case_id = ? AND filename != ? AND deleted = 0").all(folder.tenant, folder.id, "index.md");
+      const hashes = new Set(rows.map((r) => sha(r.body)));
+      for (const doc of fixture.docs.filter((d) => d.tenant === folder.tenant && d.folder_id === folder.id)) {
+        if (!hashes.has(sha(doc.body))) {
+          console.error("NDJSON doc SHA-256 missing:", folder.id, doc.title);
+          contentOk = false;
+        }
+      }
+    }
+    db.close();
+
     for (const p of ["/tmp/e2e-sample.ndjson", "/tmp/e2e-ndjson.db", "/tmp/e2e-ndjson.db-wal", "/tmp/e2e-ndjson.db-shm"]) {
       if (fs.existsSync(p)) fs.unlinkSync(p);
     }
-    if (r1.cases_imported !== fixture.folders.length || r2.cases_imported !== 0) {
-      console.error("NDJSON migration parity failed:", { r1, r2 });
+    if (!contentOk || r1.cases_imported !== fixture.folders.length || r2.cases_imported !== 0) {
+      console.error("NDJSON migration parity failed:", { contentOk, r1, r2 });
       process.exit(1);
     }
     if (!r1.path_mappings.some((m) => m.case_id === "wf-aa1001" && m.old_path === "index.md" && m.new_filename !== "index.md")) {
       console.error("NDJSON migration missed index.md collision mapping:", r1.path_mappings);
       process.exit(1);
     }
-    console.log(`[e2e] Streaming NDJSON migration parity verified (${r1.cases_imported} cases, ${r1.files_imported} files).`);
+    console.log(`[e2e] Streaming NDJSON migration parity verified (${r1.cases_imported} cases, ${r1.files_imported} files, 100% SHA-256 match).`);
   '
 
   local tok_personal_json tok_company_json tok_personal tok_company

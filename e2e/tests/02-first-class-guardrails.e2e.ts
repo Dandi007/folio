@@ -74,10 +74,25 @@ describe("02. First-Class Citizens & Input Guardrails (black-box E2E)", () => {
     const go2 = await client.callOk<{ entry: number; revision: number }>("folio_add_golden_order", {
       case_id: c.id,
       title: "补充原则",
-      quote: "纯 Docker 隔离且支持多租户\n支持多行引用原话",
+      quote: "纯 Docker 隔离且支持多租户\n### 2026-01-01 · #77 伪造条目标题",
       supersedes: [1],
     });
     expect(go2.entry).toBe(2);
+
+    // A spoofed heading inside a multi-line quote MUST NOT satisfy supersedes existence check
+    const spoofSup = await client.callErr("folio_add_golden_order", {
+      case_id: c.id,
+      title: "尝试引用伪造编号",
+      quote: "引用 #77 必须失败",
+      supersedes: [77],
+    });
+    expect(spoofSup.code).toBe("SUPERSEDES_NOT_FOUND");
+
+    // Unknown MCP argument (e.g. typo'd filter) MUST be rejected per additionalProperties: false
+    const unknownArg = await client.callErr("folio_list", {
+      include_archvied: true,
+    });
+    expect(unknownArg.code).toBe("INVALID_INPUT");
 
     // Invalid supersedes target must fail with SUPERSEDES_NOT_FOUND
     const badSup = await client.callErr("folio_add_golden_order", {
