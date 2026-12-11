@@ -109,9 +109,10 @@ export function buildDefaultIndex(title: string): string {
   return `# ${title}\n\n## Goal\n\n## Status\n\n## Next\n`;
 }
 
-export function findAllMatchLines(text: string, needle: string, maxMatches = 20): number[] {
+export function findAllMatches(text: string, needle: string, maxMatches = 20): { lines: number[]; firstIndex: number } {
   const lines: number[] = [];
-  if (needle.length === 0) return lines;
+  let firstIndex = -1;
+  if (needle.length === 0) return { lines, firstIndex };
 
   let pos = 0;
   let scannedPos = 0;
@@ -120,6 +121,7 @@ export function findAllMatchLines(text: string, needle: string, maxMatches = 20)
   while (pos <= text.length - needle.length) {
     const idx = text.indexOf(needle, pos);
     if (idx === -1) break;
+    if (firstIndex === -1) firstIndex = idx;
 
     for (let i = scannedPos; i < idx; i++) {
       if (text.charCodeAt(i) === 10 /* '\n' */) {
@@ -134,7 +136,11 @@ export function findAllMatchLines(text: string, needle: string, maxMatches = 20)
     // Advance by 1 so overlapping matches (e.g., "aa" in "aaa") are detected as ambiguous
     pos = idx + 1;
   }
-  return lines;
+  return { lines, firstIndex };
+}
+
+export function findAllMatchLines(text: string, needle: string, maxMatches = 20): number[] {
+  return findAllMatches(text, needle, maxMatches).lines;
 }
 
 export function applyAtomicEdits(originalBody: string, edits: unknown): string {
@@ -154,7 +160,7 @@ export function applyAtomicEdits(originalBody: string, edits: unknown): string {
     assertNoNul(`edits[${i}].old`, item.old);
     assertNoNul(`edits[${i}].new`, item.new);
 
-    const matchLines = findAllMatchLines(working, item.old);
+    const { lines: matchLines, firstIndex } = findAllMatches(working, item.old);
     if (matchLines.length === 0) {
       throw new FolioError("EDIT_NOT_FOUND", `edits[${i}].old was not found in document`);
     }
@@ -166,8 +172,7 @@ export function applyAtomicEdits(originalBody: string, edits: unknown): string {
       );
     }
 
-    const idx = working.indexOf(item.old);
-    working = working.slice(0, idx) + item.new + working.slice(idx + item.old.length);
+    working = working.slice(0, firstIndex) + item.new + working.slice(firstIndex + item.old.length);
   }
 
   return working;
@@ -295,13 +300,19 @@ export function renderGoldenOrderEntry(
   if (params.source && params.source.trim().length > 0) {
     lines.push(`- 来源：${params.source.trim()}`);
   }
-  lines.push(`- 原话：「${params.quote.trim()}」`);
+  // Indent multi-line quote continuation lines so quoted text can never begin at column 0
+  // and spoof a `### YYYY-MM-DD · #N` ledger heading.
+  const indentedQuote = params.quote.trim().replace(/\r?\n/g, "\n  ");
+  lines.push(`- 原话：「${indentedQuote}」`);
   if (params.supersedes && params.supersedes.length > 0) {
     lines.push(`- 取代：${params.supersedes.map((n) => `#${n}`).join(", ")}`);
   }
   if (params.points && params.points.length > 0) {
     for (const pt of params.points) {
-      if (pt.trim().length > 0) lines.push(`- ${pt.trim()}`);
+      const trimmed = pt.trim();
+      if (trimmed.length > 0) {
+        lines.push(`- ${trimmed.replace(/\r?\n/g, "\n  ")}`);
+      }
     }
   }
   return lines.join("\n") + "\n";

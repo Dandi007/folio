@@ -36,6 +36,7 @@ export interface FolioStore {
 
   // Transactions (serializes writers for strict CAS & contiguous ledger numbering)
   withWriteTx<T>(fn: () => T): T;
+  withWriteTxAsync<T>(fn: () => Promise<T>): Promise<T>;
 
   // Cases
   getCase(tenant: string, caseId: string): CaseRecord | null;
@@ -52,7 +53,7 @@ export interface FolioStore {
   getFile(tenant: string, caseId: string, filename: string, includeDeleted?: boolean): FileRecord | null;
   listFileMetas(tenant: string, caseId: string): FileMetaRecord[];
   listFiles(tenant: string, caseId: string): FileRecord[];
-  upsertFileAndSnapshot(file: FileRecord, opts?: { skipFts?: boolean }): void;
+  upsertFileAndSnapshot(file: FileRecord, opts?: { skipFts?: boolean; overwriteCreateMeta?: boolean }): void;
   markFileDeleted(tenant: string, caseId: string, filename: string, updatedAt: string, updatedBy: string): void;
   getFileSnapshot(tenant: string, caseId: string, filename: string, revision: number): FileSnapshotRecord | null;
 

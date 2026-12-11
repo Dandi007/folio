@@ -59,6 +59,13 @@ export interface MigrationReport {
   warnings: string[];
 }
 
+function normalizeMigratedIso(raw: string | undefined, fallback = "1970-01-01T00:00:00.000Z"): string {
+  if (!raw || typeof raw !== "string") return fallback;
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return raw;
+  return new Date(ms).toISOString();
+}
+
 function isCleanFlatDocTitle(title: string): boolean {
   return (
     title.length > 0 &&
@@ -128,6 +135,8 @@ function importFolderRecord(
   const caseRev = Math.max(1, Number.isInteger(folder.revision) ? folder.revision! : 1);
   const createdBy = folder.created_by || "migration";
   const updatedBy = folder.updated_by || createdBy;
+  const createdAt = normalizeMigratedIso(folder.created_at);
+  const updatedAt = normalizeMigratedIso(folder.updated_at, createdAt);
   const indexBody = folder.body ?? "";
   const indexBytes = utf8Bytes(indexBody);
 
@@ -143,8 +152,8 @@ function importFolderRecord(
       archived,
       tags,
       revision: caseRev,
-      created_at: folder.created_at,
-      updated_at: folder.updated_at,
+      created_at: createdAt,
+      updated_at: updatedAt,
       created_by: createdBy,
       updated_by: updatedBy,
     });
@@ -160,15 +169,15 @@ function importFolderRecord(
         bytes: indexBytes,
         deleted: false,
         next_entry_no: 1,
-        created_at: folder.created_at,
-        updated_at: folder.updated_at,
+        created_at: createdAt,
+        updated_at: updatedAt,
         created_by: createdBy,
         updated_by: updatedBy,
       },
-      { skipFts: true },
+      { skipFts: true, overwriteCreateMeta: true },
     );
 
-    // Pre-scaffold empty ledgers; will be overwritten if source docs contain them
+    // Pre-scaffold empty ledgers; will be overwritten (including created_at/created_by) if source docs contain them
     for (const ledger of [GOLDEN_ORDER_FILENAME, HISTORY_FILENAME]) {
       store.upsertFileAndSnapshot(
         {
@@ -181,12 +190,12 @@ function importFolderRecord(
           bytes: 0,
           deleted: false,
           next_entry_no: 1,
-          created_at: folder.created_at,
-          updated_at: folder.updated_at,
+          created_at: createdAt,
+          updated_at: updatedAt,
           created_by: createdBy,
           updated_by: updatedBy,
         },
-        { skipFts: true },
+        { skipFts: true, overwriteCreateMeta: true },
       );
     }
   }
@@ -271,6 +280,8 @@ export function migrateDocstoreExport(
         const rev = Math.max(1, Number.isInteger(doc.revision) ? doc.revision! : 1);
 
         if (!dryRun) {
+          const folderCreatedAt = normalizeMigratedIso(folder.created_at);
+          const folderUpdatedAt = normalizeMigratedIso(folder.updated_at, folderCreatedAt);
           store.upsertFileAndSnapshot(
             {
               tenant,
@@ -282,12 +293,12 @@ export function migrateDocstoreExport(
               bytes: utf8Bytes(body),
               deleted: false,
               next_entry_no: nextEntry,
-              created_at: doc.created_at || folder.created_at,
-              updated_at: doc.updated_at || folder.updated_at,
+              created_at: normalizeMigratedIso(doc.created_at, folderCreatedAt),
+              updated_at: normalizeMigratedIso(doc.updated_at, folderUpdatedAt),
               created_by: doc.created_by || createdBy,
               updated_by: doc.updated_by || updatedBy,
             },
-            { skipFts: true },
+            { skipFts: true, overwriteCreateMeta: true },
           );
         }
         if (!isLedger) {
@@ -313,10 +324,10 @@ export function migrateDocstoreExport(
 
 /**
  * Streaming NDJSON migrator (O(1) memory per record; handles multi-GB production exports).
- * Two streaming passes over the file:
- *   Pass 1: Import folders (and pre-collect clean flat filenames per case for collision-free flattening).
- *   Pass 2: Stream docs one by one, writing directly into SQLite in batched transactions,
- *           then rebuild the external-content FTS5 index once in pure SQL.
+ * Runs inside ONE single atomic SQLite write transaction (Pass 1 + Pass 2 + FTS5 rebuild) so any
+ * interruption, error, or crash rolls back cleanly with zero half-populated Cases:
+ *   Pass 1: Import folders and pre-collect clean flat filenames per case for collision-free flattening.
+ *   Pass 2: Stream docs one by one directly into SQLite, then rebuild external-content FTS5 in pure SQL.
  */
 export async function migrateDocstoreNdjsonFile(
   store: FolioStore,
@@ -337,138 +348,111 @@ export async function migrateDocstoreNdjsonFile(
   const reservedFlatByCase = new Map<string, Set<string>>();
   const writtenByCase = new Map<string, Set<string>>();
 
-  // Pass 1: import folders + record clean flat filenames
-  const rl1 = createInterface({ input: createReadStream(filePath, "utf8"), crlfDelay: Infinity });
-  const folderBatch: DocstoreExportFolder[] = [];
-  const flushFolders = () => {
-    if (folderBatch.length === 0) return;
-    const run = () => {
-      for (const f of folderBatch) {
-        const tenant = f.tenant || "personal";
-        const key = `${tenant}\0${f.id}`;
+  const executeAll = async () => {
+    // Pass 1: import folders + record clean flat filenames
+    const rl1 = createInterface({ input: createReadStream(filePath, "utf8"), crlfDelay: Infinity });
+    for await (const line of rl1) {
+      if (!line.trim()) continue;
+      const rec = JSON.parse(line) as ({ kind: "folder" } & DocstoreExportFolder) | ({ kind: "doc" } & DocstoreExportDoc);
+      if (rec.kind === "folder") {
+        const tenant = rec.tenant || "personal";
+        const key = `${tenant}\0${rec.id}`;
         if (importedCases.has(key)) {
           report.cases_skipped += 1;
           continue;
         }
-        if (importFolderRecord(store, f, dryRun, report)) {
+        if (importFolderRecord(store, rec, dryRun, report)) {
+          const createdAt = normalizeMigratedIso(rec.created_at);
+          const updatedAt = normalizeMigratedIso(rec.updated_at, createdAt);
           importedCases.set(key, {
-            created_at: f.created_at,
-            updated_at: f.updated_at,
-            created_by: f.created_by || "migration",
-            updated_by: f.updated_by || f.created_by || "migration",
+            created_at: createdAt,
+            updated_at: updatedAt,
+            created_by: rec.created_by || "migration",
+            updated_by: rec.updated_by || rec.created_by || "migration",
           });
           if (!reservedFlatByCase.has(key)) {
             reservedFlatByCase.set(key, new Set<string>([INDEX_FILENAME]));
           }
           writtenByCase.set(key, new Set<string>([INDEX_FILENAME]));
         }
-      }
-    };
-    if (dryRun) run();
-    else store.withWriteTx(run);
-    folderBatch.length = 0;
-  };
-
-  for await (const line of rl1) {
-    if (!line.trim()) continue;
-    const rec = JSON.parse(line) as ({ kind: "folder" } & DocstoreExportFolder) | ({ kind: "doc" } & DocstoreExportDoc);
-    if (rec.kind === "folder") {
-      folderBatch.push(rec);
-      if (folderBatch.length >= 100) flushFolders();
-    } else if (rec.kind === "doc") {
-      const key = `${rec.tenant || "personal"}\0${rec.folder_id}`;
-      if (isCleanFlatDocTitle(rec.title)) {
-        let s = reservedFlatByCase.get(key);
-        if (!s) {
-          s = new Set<string>([INDEX_FILENAME]);
-          reservedFlatByCase.set(key, s);
+      } else if (rec.kind === "doc") {
+        const key = `${rec.tenant || "personal"}\0${rec.folder_id}`;
+        if (isCleanFlatDocTitle(rec.title)) {
+          let s = reservedFlatByCase.get(key);
+          if (!s) {
+            s = new Set<string>([INDEX_FILENAME]);
+            reservedFlatByCase.set(key, s);
+          }
+          s.add(rec.title);
         }
-        s.add(rec.title);
       }
     }
-  }
-  flushFolders();
 
-  // Pass 2: stream docs into imported cases
-  const rl2 = createInterface({ input: createReadStream(filePath, "utf8"), crlfDelay: Infinity });
-  const docBatch: Array<{
-    tenant: string;
-    case_id: string;
-    filename: string;
-    doc: DocstoreExportDoc;
-    meta: { created_at: string; updated_at: string; created_by: string; updated_by: string };
-  }> = [];
+    // Pass 2: stream docs into imported cases
+    const rl2 = createInterface({ input: createReadStream(filePath, "utf8"), crlfDelay: Infinity });
+    for await (const line of rl2) {
+      if (!line.trim()) continue;
+      const rec = JSON.parse(line) as { kind: string } & DocstoreExportDoc;
+      if (rec.kind !== "doc") continue;
 
-  const flushDocs = () => {
-    if (docBatch.length === 0) return;
-    const run = () => {
-      for (const item of docBatch) {
-        const body = item.doc.body ?? "";
-        const isLedger = item.filename === GOLDEN_ORDER_FILENAME || item.filename === HISTORY_FILENAME;
-        const nextEntry = isLedger ? parseMaxEntryNumber(body) + 1 : 1;
-        const rev = Math.max(1, Number.isInteger(item.doc.revision) ? item.doc.revision! : 1);
-        if (!dryRun) {
-          store.upsertFileAndSnapshot(
-            {
-              tenant: item.tenant,
-              case_id: item.case_id,
-              filename: item.filename,
-              body,
-              revision: rev,
-              lines: countLines(body),
-              bytes: utf8Bytes(body),
-              deleted: false,
-              next_entry_no: nextEntry,
-              created_at: item.doc.created_at || item.meta.created_at,
-              updated_at: item.doc.updated_at || item.meta.updated_at,
-              created_by: item.doc.created_by || item.meta.created_by,
-              updated_by: item.doc.updated_by || item.meta.updated_by,
-            },
-            { skipFts: true },
-          );
-        }
-        if (!isLedger) {
-          report.files_imported += 1;
-        }
+      const tenant = rec.tenant || "personal";
+      const key = `${tenant}\0${rec.folder_id}`;
+      const meta = importedCases.get(key);
+      if (!meta) continue; // orphan doc or skipped existing case
+
+      const reserved = reservedFlatByCase.get(key)!;
+      const written = writtenByCase.get(key)!;
+
+      let filename: string;
+      if (isCleanFlatDocTitle(rec.title) && !written.has(rec.title)) {
+        filename = rec.title;
+        written.add(filename);
+      } else {
+        const flattened = sanitizeFlatSegment(rec.title || "unnamed.md");
+        filename = disambiguateFilename(flattened, reserved);
+        reserved.add(filename);
+        written.add(filename);
+        report.path_mappings.push({ case_id: rec.folder_id, old_path: rec.title, new_filename: filename });
       }
-    };
-    if (dryRun) run();
-    else store.withWriteTx(run);
-    docBatch.length = 0;
-  };
 
-  for await (const line of rl2) {
-    if (!line.trim()) continue;
-    const rec = JSON.parse(line) as { kind: string } & DocstoreExportDoc;
-    if (rec.kind !== "doc") continue;
-
-    const tenant = rec.tenant || "personal";
-    const key = `${tenant}\0${rec.folder_id}`;
-    const meta = importedCases.get(key);
-    if (!meta) continue; // orphan doc or skipped existing case
-
-    const reserved = reservedFlatByCase.get(key)!;
-    const written = writtenByCase.get(key)!;
-
-    let filename: string;
-    if (isCleanFlatDocTitle(rec.title) && !written.has(rec.title)) {
-      filename = rec.title;
-      written.add(filename);
-    } else {
-      const flattened = sanitizeFlatSegment(rec.title || "unnamed.md");
-      filename = disambiguateFilename(flattened, reserved);
-      reserved.add(filename);
-      written.add(filename);
-      report.path_mappings.push({ case_id: rec.folder_id, old_path: rec.title, new_filename: filename });
+      const body = rec.body ?? "";
+      const isLedger = filename === GOLDEN_ORDER_FILENAME || filename === HISTORY_FILENAME;
+      const nextEntry = isLedger ? parseMaxEntryNumber(body) + 1 : 1;
+      const rev = Math.max(1, Number.isInteger(rec.revision) ? rec.revision! : 1);
+      if (!dryRun) {
+        store.upsertFileAndSnapshot(
+          {
+            tenant,
+            case_id: rec.folder_id,
+            filename,
+            body,
+            revision: rev,
+            lines: countLines(body),
+            bytes: utf8Bytes(body),
+            deleted: false,
+            next_entry_no: nextEntry,
+            created_at: normalizeMigratedIso(rec.created_at, meta.created_at),
+            updated_at: normalizeMigratedIso(rec.updated_at, meta.updated_at),
+            created_by: rec.created_by || meta.created_by,
+            updated_by: rec.updated_by || meta.updated_by,
+          },
+          { skipFts: true, overwriteCreateMeta: true },
+        );
+      }
+      if (!isLedger) {
+        report.files_imported += 1;
+      }
     }
 
-    docBatch.push({ tenant, case_id: rec.folder_id, filename, doc: rec, meta });
-    if (docBatch.length >= 250) flushDocs();
-  }
-  flushDocs();
+    if (!dryRun && report.cases_imported > 0) {
+      store.rebuildSearchIndex();
+    }
+  };
 
-  if (!dryRun && report.cases_imported > 0) {
-    store.rebuildSearchIndex();
+  if (dryRun) {
+    await executeAll();
+  } else {
+    await store.withWriteTxAsync(executeAll);
   }
 
   return report;
