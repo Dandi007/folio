@@ -37,15 +37,15 @@ There is a crisp boundary here:
 Why **Folio** for the system and **Case** for each unit inside it?
 
 - **Folio** evokes a hardcover folder—restrained, orderly, built to hold the complete archive of one effort.
-- **Case** is the aggregation unit for one effort inside Folio—conceptually a **flat, single-level folder** (no nested subdirectories). `case_id + filename` is the unique coordinate; a Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, inventories, drafts—organized however fits the work).
+- **Case** is the aggregation unit for one effort inside Folio—consisting of minimal case metadata (`title / archived / tags / updated_at`) plus a **flat, single-level folder** (no nested subdirectories). `case_id + filename` is the unique coordinate; a Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, inventories, drafts—organized however fits the work).
 
-Inside a Case, there are **three and only three First-Class Citizens** protected by hard server-side contracts:
+Inside a Case, there are **three and only three First-Class Citizens** protected by server-side guardrails (all of them flat files):
 
-1. **`Index` (one-page cover)**: the first page you see when opening a Case. Always written as a lean **final-state** overview and directory—goal, current status, next steps, open questions, and file manifest; detailed content lives in Free Docs.
-2. **`Golden Order` (the human-intent ledger—named after the Golden Order in *Elden Ring*)**: strictly **append-only**. Records distilled, aligned human intent, constraints, trade-offs, and corrections with original quotes and provenance; never mutated or deleted in place.
-3. **`History` (the process ledger)**: strictly **append-only**. Records milestones, progress, and superseded context in numbered chunks—serving as the durable audit trail so final-state documents stay lean and searchable when tracing provenance.
+1. **`index.md` (one-page cover)**: the first page you see when opening a Case. Always written as a lean **final-state** overview and directory—goal, current status, next steps, open questions, and file manifest; cannot be deleted, emits a soft warning above `8 KiB`, and shares the exact same `Read / Write / Edit` semantics as free docs.
+2. **`golden-order.md` (the human-intent ledger—named after the Golden Order in *Elden Ring*)**: strictly **append-only**. Records distilled, aligned human intent, constraints, trade-offs, and corrections with original quotes and provenance; never mutated or deleted in place.
+3. **`history.md` (the process ledger)**: strictly **append-only**. Records milestones, progress, and superseded context in numbered chunks—serving as the durable audit trail so final-state documents stay lean and searchable when tracing provenance.
 
-Everything else is a Free Doc, and **every Free Doc likewise maintains the latest, most accurate final state for its topic**. Because append-only `History` preserves the trail, `Index` and every Free Doc can stay clean, authoritative, and free of historical clutter.
+Everything else is a Free Doc, and **every Free Doc likewise maintains the latest, most accurate final state for its topic**. Because append-only `history.md` preserves the trail, `index.md` and every Free Doc can stay clean, authoritative, and free of historical clutter.
 
 ---
 
@@ -55,7 +55,7 @@ Everything else is a Free Doc, and **every Free Doc likewise maintains the lates
 
 Folio is completely decoupled from any specific agent runtime and does not intervene in the client's execution loop, placing its guardrails cleanly in two places:
 
-- **Semantic MCP Layer (Hard Contract)**: built on top of the 5 engine primitives, enforcing non-negotiables through server-side interface shapes—e.g. `Golden Order` is append-only, required `Index` sections cannot be deleted, and updates to existing files require optimistic concurrency (`expected_revision`). Violations are rejected with clear guidance.
+- **Semantic MCP Layer (Hard Contract)**: enforces non-negotiables through server-side write gates and interface shapes—e.g. `golden-order.md` and `history.md` can only be appended via dedicated tools, `index.md` cannot be deleted and warns above `8 KiB`, and updates to existing content require optimistic concurrency (`expected_revision`). Violations are rejected with clear guidance.
 - **Plugin / Skill Layer (Best Practices)**: a lightweight plugin distributing Skills that teach external agents how to use Folio well—for instance, distilling, understanding, and aligning human constraints and intent before appending to `Golden Order`, knowing when to create a Case, when to refresh `Index`, and how to separate human decisions from agent inferences.
 
 **Server-side MCP contracts prevent structural rot; lightweight Skills guide semantic quality**—clean separation, zero runtime coupling.
@@ -89,9 +89,9 @@ Once an effort involves humans and multiple agents, concurrent writes are the no
 
 ### 3.5 Plain Text First, Storage Agnostic
 
-Cases store plain text / Markdown that both humans and agents can read and diff directly. Large binaries (screenshots, videos, archives) stay in external object storage and are referenced by URL and checksum.
+Cases store plain text / Markdown that both humans and agents can read and diff directly. Large binaries (screenshots, videos, archives) stay in external object storage and are referenced inline by URL and checksum inside Markdown text.
 
-The logical model is decoupled from physical storage: SQLite or local files for single-user simplicity, or a multi-tenant network service with token auth for teams. Swapping the backend does not change the philosophy or contract.
+The logical model is decoupled from physical storage: a single-file SQLite database or local directory is fully conformant out of the box for single-user use, while teams can optionally layer on the Multi-Tenant & Auth deployment profile. Swapping the backend does not change the philosophy or contract.
 
 ### 3.6 LLM-Ergonomic File Interface
 
@@ -103,22 +103,16 @@ Modern LLMs are deeply trained on `Read (line ranges) / Write / Edit (targeted r
 
 ---
 
-## 4. Engine Primitives & Semantic MCP Adaptation
+## 4. MCP Tool Surface & Write-Gate Guardrails
 
-The underlying document engine needs only **5 orthogonal primitives** (`list / search / read / write / append`) handling storage, full-text search, revision CAS, version snapshots, and append-only locks:
+Rather than stacking artificial abstraction layers, Folio builds directly on two clean objects (`Case` metadata + flat `File` collection) and exposes **10 semantic, LLM-ergonomic MCP tools**:
 
-1. **`list`**: list Cases (lightweight metadata only) or list files and revisions inside a Case.
-2. **`search`**: full-text search across or within Cases, returning lightweight snippets and locations for targeted `read`.
-3. **`read`**: read `Index`, `Golden Order`, or any free file (with pagination and historical `at_revision` snapshots).
-4. **`write`**: create a Case, update `Index`, create/patch free files, or explicitly change Case status (updates require `expected_revision` CAS).
-5. **`append`**: append-only write with server-assigned date, monotonic `#n` numbering, and `supersedes` validation.
+- **Read & Discover (3)**: `folio_list` (list Cases by recency or list all flat files in a Case), `folio_search` (line-numbered full-text search), and `folio_read` (defaults to `index.md`, with line ranges and `at_revision` snapshots).
+- **Case Metadata (2)**: `folio_create_case` (scaffolds the three first-class files) and `folio_update_case` (manages `title / archived / tags` independently from file revisions).
+- **Append-Only Ledgers (2)**: instead of a generic `append(any_file)`, Folio exposes dedicated **`folio_add_golden_order`** (auto-numbered `#n` + `supersedes` validation) and **`folio_append_history`** (auto-numbered `#n` process chunks) so both ledgers stay orthogonal and misuse-proof.
+- **Uniform File Operations (3)**: `folio_write_doc`, `folio_edit_doc`, and `folio_delete_doc` cover `index.md` and every free doc uniformly (with `expected_revision` CAS and no-reread receipts; deletion is permitted only on free docs, protecting all three first-class citizens).
 
-**Semantic MCP Adaptation**: Rather than exposing raw generic engine primitives directly to agents, the MCP layer adds a thin semantic adapter that encodes first-class contracts into tool names and schemas. For example:
-
-- Expose dedicated **`folio_add_golden_order`** and **`folio_append_history`** tools instead of a generic `append(any_file)` (both ledgers are append-only and reject `write` / `edit` / `delete`);
-- Expose a section-based `Index` update tool so models naturally update only changed sections without corrupting cover structure.
-
-The engine stays minimal and general; the MCP surface fits Case-centric collaboration—keeping the tool count small while minimizing misuse.
+This keeps the surface small, lets models apply one uniform `Read / Write / Edit` mental model across the entire Case, and lets server-side write gates enforce the safety baseline.
 
 ---
 

@@ -16,35 +16,34 @@
 
 **Folio** 是整个体系，里面的每一个聚合单元叫做一个 **Case**——就像桌面上一只硬壳文件夹，装着「这一件事」的全部材料。
 
-每个 **Case** 本质是一只**平铺的单层文件夹**（不允许嵌套多级目录），底下可以包含任意多个文件，命名与格式完全自由；但有且只有 **三个一等公民（First-Class Citizens）**：
+每个 **Case** 由两部分组成：**极简的案件元数据**（`title / archived / tags / updated_at`）+ **一只平铺的单层文件夹**（不允许嵌套多级目录）。文件夹内可以包含任意多个文件，命名与格式完全自由；但有且只有 **三个一等公民（First-Class Citizens）** 享有服务端护栏：
 
-- **`Index`**（封面）：一页纸的**最终态**总览与目录。谁打开这个 Case，第一眼就能看清目标、当前状态、下一步、未决项与材料索引，不需要翻几十页聊天记录。
-- **`Golden Order`**（人类意图底账——命名取自于《艾尔登法环》中的黄金律法）：只追加（append-only）。记录经整理、理解、对齐后的人类约束、意志与取舍，保留原话与出处，不可原地篡改；改主意靠追加新条目取代旧条目。
-- **`History`**（过程账本）：只追加（append-only）。按一个个带编号的 chunk 记录阶段进展、里程碑与被取代的历史；作为最终态文档的记账兜底，平时不需通读，溯源时按需检索。
+- **`index.md`**（一页纸封面）：永远保持**最终态**总览与目录。谁打开这个 Case，第一眼就能看清目标、当前状态、下一步、未决项与材料索引；不可删除，超 `8 KiB` 提示拆分，与自由文件共用统一的 `Read / Write / Edit` 接口。
+- **`golden-order.md`**（人类意图底账——命名取自于《艾尔登法环》中的黄金律法）：严格**只追加（append-only）**。记录经整理、理解、对齐后的人类约束、意志与取舍，保留原话与出处，不可原地篡改；改主意靠追加新条目并 `supersedes` 旧条目。
+- **`history.md`**（过程账本）：严格**只追加（append-only）**。按一个个带编号的 chunk 记录阶段进展、里程碑与被取代的历史；作为最终态文档的记账兜底，平时不需通读，溯源时按需检索。
 
-其余自由文件（调研、方案、台账、草稿等）同样围绕各自主题维护**最新最准确的最终态**，按需读写，互不阻塞。
+其余自由文件（调研、方案、台账、草稿等）同样围绕各自主题维护**最新最准确的最终态**，各自拥有独立版本，按需读写，互不阻塞。
 
 ## 四层架构
 
-Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 解耦：
+Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 和存储后端解耦：
 
-1. **哲学层**：核心问题定义（Case + `Index` / `Golden Order` / `History` 三个一等公民）、设计哲学与协作方法论——这是不变的内核，也是人类唯一需要长期维护的部分。
-2. **MCP（语义层）**：面向 Agent 的极薄语义适配，把一等公民规则直接固化进工具名与参数形状（例如分别暴露 `folio_add_golden_order` 与 `folio_append_history`，确保两本底账各司其职、只可追加）。
-3. **Plugin（Skill）**：分发核心 Skill（如 `ckpt`）与最佳实践，教外部 Agent 如何把 Folio 用好——例如在阶段收口或交接时通过 `ckpt` 将认知中应外化的信息完整沉淀到 Case（整理对齐人类意志进 `Golden Order`、记账进 `History`、更新权威自由文件与一页纸 `Index`）。
-4. **底层引擎**：极简通用的 5 原语（`list / search / read / write / append`）+ 乐观锁 CAS、版本快照与全文检索；存储底座完全解耦（SQLite / MongoDB 等皆可替换）。
+1. **哲学层**：核心问题定义（Case + `index.md` / `golden-order.md` / `history.md` 三个一等公民）、设计哲学与协作方法论——这是不变的内核，也是人类唯一需要长期维护的部分。
+2. **数据模型与写门契约**：`Case` 与 `File` 两张极简结构 + 4 条核心写门不变量（乐观锁 CAS、版本快照、一等公民保护、显式归档），存储底座完全可替换（本地 SQLite / 目录、团队 MongoDB / PostgreSQL 等）；多租户与鉴权作为可选部署扩展解耦。
+3. **MCP 工具层**：面向 Agent 暴露 10 个语义明确的工具（3 读 + 2 Case 元数据 + 2 只追加底账 + 3 统一文件 `Write / Edit / Delete`），贴合大模型原生文件直觉，把一等公民规则直接编码进工具名与参数形状。
+4. **Plugin（Skill）**：Runtime 无关的轻量 Skill 分发，核心提供 **`ckpt`**（Checkpoint / Handover）与四条日常纪律，教外部 Agent 把 Folio 用好，不介入客户端执行循环。
 
-| 底层引擎原语 | 底层职责 | MCP 语义层适配示例 |
+| 能力分组 | MCP 工具 | 职责摘要 |
 |---|---|---|
-| `list` | 列出 Case（按最近更新倒序）或 Case 内平铺文件清单 | 列表与活跃时间筛选 |
-| `search` | 跨 Case 或单 Case 全文检索（含 `History` 溯源） | 按需定位行号与片段 |
-| `read` | 读取 `Index`、`Golden Order`、`History` 或任意文件（行号区间/历史） | 渐进读取 |
-| `write` | 新建 Case、更新 `Index`、读写与编辑自由文件（带 CAS） | 如 `folio_update_index`、`folio_write_doc`、`folio_edit_doc` |
-| `append` | 只追加写入（自动编号、校验 `supersedes`） | 如 `folio_add_golden_order` 与 `folio_append_history` |
+| 读与发现 | `folio_list` / `folio_search` / `folio_read` | 按最近活跃度列 Case、列平铺文件、行号检索、默认读 `index.md` 与区间渐进读取 |
+| Case 管理 | `folio_create_case` / `folio_update_case` | 创建 Case（自动建三个一等公民骨架）、更新 `title / archived / tags` |
+| 只追加底账 | `folio_add_golden_order` / `folio_append_history` | 分别向 `golden-order.md`（支持 `supersedes`）与 `history.md` 追加带编号条目 |
+| 统一文件操作 | `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` | 统一读写编辑 `index.md` 与自由文件（带 CAS 与写后免重读）；自由文件可删、一等公民禁删 |
 
 ## 文档
 
 - [PHILOSOPHY.md](./PHILOSOPHY.md)（[English](./PHILOSOPHY.en.md)）— 哲学层：第一性原理、核心模型与方法论
-- [spec/engine.md](./spec/engine.md)（[English](./spec/engine.en.md)）— 底层引擎规范：数据模型、写门不变量与 5 原语（存储无关）
-- [spec/mcp.md](./spec/mcp.md)（[English](./spec/mcp.en.md)）— MCP 语义层规范：工具面、错误码与黑盒一致性清单
-- [spec/skill.md](./spec/skill.md)（[English](./spec/skill.en.md)）— Plugin（Skill）契约：最佳实践边界与 4 条核心纪律
+- [spec/engine.md](./spec/engine.md)（[English](./spec/engine.en.md)）— 数据模型与写门契约：Case/File 模型、4 条核心不变量与可选多租户扩展（存储无关）
+- [spec/mcp.md](./spec/mcp.md)（[English](./spec/mcp.en.md)）— MCP 工具规范：10 个语义工具、错误码与黑盒一致性清单
+- [spec/skill.md](./spec/skill.md)（[English](./spec/skill.en.md)）— Plugin（Skill）契约：核心 `ckpt` Skill 与四条日常纪律
 - [adr/README.md](./adr/README.md)（[English](./adr/README.en.md)）— 架构决策记录（ADR）：关键取舍与背后原因

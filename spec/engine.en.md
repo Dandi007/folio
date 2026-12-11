@@ -1,87 +1,85 @@
 [简体中文](./engine.md) | **English**
 
-# Folio Underlying Engine Specification (v1)
+# Folio Data Model & Write-Gate Contract (v1)
 
-> This document specifies Folio's data model, write-gate invariants, and 5 underlying engine primitives.
-> It is **completely storage-agnostic**: whether backed by SQLite, MongoDB, PostgreSQL, or any other store, an implementation satisfying these invariants and primitive semantics is a compliant Folio engine.
+> This specification defines Folio's data schemas, first-class guardrails, core write-gate invariants, and optional multi-tenant deployment profile.
+> It is **completely storage-agnostic**: whether backed by a single-file local SQLite database, local files, MongoDB, or PostgreSQL, any implementation satisfying the core model and 4 invariants is a conformant Folio server.
 
 ---
 
-## 1. Data Model & Object Identity
+## 1. Data Model
 
-### 1.1 Case (Aggregation Unit)
+Every **Case** consists of case-level metadata plus a flat, single-level collection of files (see [ADR-0004](../adr/0004-flat-case-and-llm-ergonomic-edits.en.md) and [ADR-0006](../adr/0006-simplify-v1-contract.en.md)).
 
-A **Case** aggregates all evolving external context around one effort.
+### 1.1 Case (Case-Level Metadata)
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | `string` | Immutable tenant-unique identifier, e.g. `c-<6hex>` (or implementation-defined prefix) |
-| `title` | `string` | Free-text subject, non-empty (≤ 300 chars), need not be unique |
-| `archived` | `boolean` | Archive flag, default `false` (hidden from default listings when `true`; recency comes objectively from `updated_at` rather than a manual 4-state status enum) |
-| `tags` | `string[]` | Optional tags; normalized to lowercase and deduplicated server-side |
-| `revision` | `integer` | Monotonic version counter; starts at `1`, increments by `1` per write |
-| `body` | `string` | **`Index` (cover)** content (Markdown, canonically rendered by sections on the server) |
+| `id` | `string` | Unique immutable identifier, recommended format `c-<6hex>` (or implementation prefix) |
+| `title` | `string` | Case title, free text, non-empty (≤ 300 chars), not required to be unique |
+| `archived` | `boolean` | Archive flag, default `false` (hidden from default listing when `true`; recency is reflected by `updated_at`) |
+| `tags` | `string[]` | Optional tags; server normalizes to lowercase and deduplicates |
+| `revision` | `integer` | Case metadata revision, starts at `1`, increments by `+1` on explicit metadata updates |
+| `created_at` / `updated_at` | `ISO 8601` | UTC timestamps (any file write, append, or delete inside the Case also refreshes `updated_at`) |
+| `created_by` / `updated_by` | `string` | Writer identity (`actor`; local single-user servers may default to `"local"`) |
+
+### 1.2 File (Flat Files)
+
+Every document inside a Case—both the three first-class citizens and all free docs—shares one uniform `File` schema in a flat single-level namespace (no nested directories):
+
+| Field | Type | Description |
+|---|---|---|
+| `case_id` | `string` | Owning Case ID |
+| `filename` | `string` | Flat single-level filename (≤ 255 chars; `/`, `\`, control chars, `.`, and `..` forbidden); `<case_id>/<filename>` is the unique address |
+| `body` | `string` | UTF-8 plain text content (default single-file limit `1 MiB`, configurable by implementation) |
+| `revision` | `integer` | Per-file independent revision, starts at `1`, increments by `+1` on each update or append; concurrent edits to different files never block one another |
+| `lines` | `integer` | Total line count (supports progressive disclosure and line-range reads) |
+| `bytes` | `integer` | UTF-8 byte length of `body` |
 | `created_at` / `updated_at` | `ISO 8601` | UTC timestamps |
 | `created_by` / `updated_by` | `string` | Writer identity (`actor`) |
 
-### 1.2 Three First-Class Citizens
+> **Plain-Text Boundary**: Screenshots, recordings, archives, and other large binaries do not belong in the document store. When referencing them, put the external URL and a short note/checksum directly in Markdown body text—there is no separate per-file custom `meta` map.
 
-Every Case has **three and only three First-Class Citizens** protected by hard server-side contracts (see [ADR-0005](../adr/0005-history-ledger-ckpt-and-drop-status-enum.en.md)):
+### 1.3 Three First-Class Citizens
 
-1. **`Index` (one-page cover)**
-   - Location: the Case's own `body`.
-   - Write rule: **section-level incremental updates (`sections`) only**; raw whole-body overwrite is rejected.
-   - Required sections: deployment-configurable (never hard-code language-specific strings into the kernel); defaults to a concise neutral set (e.g. `["Goal", "Status", "Next"]`, or `["目标", "当前状态", "下一步"]` in Chinese deployments). Required sections are always pinned at the top and cannot be deleted; all other section names are free (e.g. `Open Questions`, `Materials`).
-   - Structural rule: H1 (`# <title>`) and H2 (`## <section>`) are generated by the server; section bodies may not contain `#` or `##` headings outside fenced code blocks (`###` and deeper are allowed).
-   - **Size soft guardrail**: `Index` is a one-page overview while details belong in Free Docs; if rendered `Index` exceeds the threshold (default `8 KiB`), the write succeeds with an `INDEX_TOO_LARGE` warning prompting decomposition.
+Exactly three reserved filenames per Case carry server-side contract guardrails (see [ADR-0005](../adr/0005-history-ledger-ckpt-and-drop-status-enum.en.md) and [ADR-0006](../adr/0006-simplify-v1-contract.en.md)):
 
-2. **`Golden Order` (the human-intent ledger—named after the Golden Order in *Elden Ring*)**
-   - Location: reserved document `golden-order.md` (logical slot `golden-order`) inside the Case.
-   - Write rule: **strictly `append`-only**. Any `write` / `edit` / `delete` attempting to overwrite, patch, or delete `golden-order.md` in place is rejected (`APPEND_ONLY`).
-   - Entry format: server generates date (`YYYY-MM-DD` in deployment timezone) and monotonic `#n` numbering starting at `1`.
-   - Correction rule: when human intent changes, append a new entry with `supersedes: [old_numbers...]`; the server verifies all referenced entry numbers exist (`SUPERSEDES_NOT_FOUND` otherwise).
+1. **`index.md` (One-Page Cover)**
+   - Role: The entry page of a Case holding the **final-state** overview—goal, current status, next steps, open questions, and material directory.
+   - Guardrails: Scaffolded automatically when a Case is created; read and edited via the same uniform `Write / Edit` tools as free docs (reading a Case without specifying `filename` defaults to `index.md`); **cannot be deleted** (`PROTECTED_FILE`).
+   - Soft size guardrail: If the saved `index.md` exceeds the threshold (default `8 KiB`), the write succeeds and returns an `INDEX_TOO_LARGE` warning prompting detail to be split into free docs.
 
-3. **`History` (the process ledger)**
-   - Location: reserved document `history.md` (logical slot `history`) inside the Case.
-   - Write rule: **strictly `append`-only** (chunk by chunk). Rejects all `write` / `edit` / `delete` mutations (`APPEND_ONLY`).
-   - Entry format: server generates date and monotonic `#n` numbering; each chunk carries a single-line `title`, `body` (no unfenced H1–H3 headings inside `body`), and optional `supersedes: [old_numbers...]`.
-   - Role: durable audit trail absorbing milestones and superseded context so final-state documents stay lean; not read routinely on onboarding, queried on demand via `search`.
+2. **`golden-order.md` (Human-Intent Ledger — named after the Golden Order in *Elden Ring*)**
+   - Role: Records distilled, aligned human constraints, intent, and trade-offs with original quotes and provenance.
+   - Guardrails: **Strictly append-only**. Any `write / edit / delete` request is rejected (`APPEND_ONLY`).
+   - Numbering & superseding: Server assigns the date (default deployment timezone `YYYY-MM-DD`) and monotonic entry number `#n` (starting at `1`). When the human changes direction, append a new entry with `supersedes: [old_ids...]`; the server verifies all referenced entry numbers exist (`SUPERSEDES_NOT_FOUND` otherwise).
 
-### 1.3 Free Docs
+3. **`history.md` (Process Ledger)**
+   - Role: Records milestones, evolution, and superseded conclusions as numbered chunks—serving as an audit trail behind final-state docs, read via search only when tracing provenance.
+   - Guardrails: **Strictly append-only**. Any `write / edit / delete` request is rejected (`APPEND_ONLY`).
+   - Format: Server assigns the date and monotonic entry number `#n`; each entry consists solely of a single-line `title` and Markdown `body`.
 
-Every other file inside a Case is a **Free Doc**. A Case is a **flat, single-level folder**—nested subdirectories are forbidden (see [ADR-0004](../adr/0004-flat-case-and-llm-ergonomic-edits.en.md)):
-
-- **Identity**: `<case_id>/<filename>` (flat single-level filename such as `context.md`, `survey.md`, `design.md`).
-- **Filename safety**: `filename` ≤ 255 chars; **forbids `/`**, `\`, control characters, `.`, and `..`.
-- **Naming & format**: completely free; the server imposes no templates or heading rules; semantically, each Free Doc likewise maintains the latest, most accurate final state for its topic.
-- **Plain-text boundary**: UTF-8 text ≤ `8 MiB`. Binaries (images, videos, archives) do not enter the document store; upload them to external object storage and store `url` + `sha256` in metadata with a brief text note.
-- **Independent revisions**: every Free Doc has its own `revision`, so concurrent edits to different files never block each other.
+All other flat filenames (e.g., `context.md`, `survey.md`, `design.md`) are **free docs**: no server-imposed template or heading schema; semantically each maintains the latest, most accurate final state for its topic.
 
 ---
 
-## 2. Write Gate Invariants
+## 2. Core Write-Gate Invariants
 
-Every mutation passes through the same write gate. All 6 invariants are mandatory across every storage backend:
+All writes pass through a single write gate enforcing **4 universal invariants** across every storage backend:
 
-- **`INV-1` Optimistic Concurrency (Revision CAS)**: updating or deleting any existing document (`Index` or Free Doc) requires `expected_revision`; mismatch fails with `REVISION_CONFLICT` (returning current `revision`). `append` atomically allocates the next `#n` server-side and does not require `expected_revision`.
-- **`INV-2` Write Idempotency (`request_id`)**: all writes accept an optional `request_id`. For the same `(tenant, actor, request_id)`: identical payload replays the original receipt (`replayed: true`); different payload fails with `IDEMPOTENCY_CONFLICT`.
-- **`INV-3` Full-Document Versioning**: before every update or delete, the server snapshots the full previous document inside the same transaction, enabling read-only `at_revision` time-travel.
-- **`INV-4` First-Class Citizen Protection**: `golden-order.md` and `history.md` reject all non-`append` writes/deletes (`APPEND_ONLY`); required `Index` sections reject `null` deletion (`INDEX_SECTION_REQUIRED`); unfenced H1/H2 headings inside `Index` sections fail with `INDEX_SECTION_HEADING`.
-- **`INV-5` Explicit Archive Control**: writing Free Docs or appending to `Golden Order` / `History` **never** implicitly unarchives an `archived: true` Case; `archived` changes only via explicit update.
-- **`INV-6` Tenant Isolation & Attribution**: all reads, writes, and searches are strictly scoped to the credential's `tenant`; every write records `actor` and timestamp; read-only credentials reject all writes.
+- **`INV-1` Optimistic Concurrency (Revision CAS)**: Updating Case metadata, or updating/editing/deleting an existing file, requires `expected_revision`. A mismatch is rejected with `REVISION_CONFLICT` (including the current `revision`). Appending to `golden-order.md` or `history.md` atomically allocates the next entry number without `expected_revision`.
+- **`INV-2` Full Version Snapshots (Versioning)**: Before every update, append, or delete, the server atomically stores a snapshot of the previous state so any prior version can be read via `at_revision`. Deleting a free doc hides it from default listings while keeping its prior snapshots readable by `at_revision` (cross-deletion revision continuity on recreate is not required).
+- **`INV-3` First-Class Protection**: `golden-order.md` and `history.md` reject any non-append write/edit/delete (`APPEND_ONLY`); `index.md` rejects deletion (`PROTECTED_FILE`) and emits an `INDEX_TOO_LARGE` soft warning above `8 KiB`.
+- **`INV-4` Explicit Archive & Activity Timestamps**: Writing, appending, or deleting files refreshes the owning Case's `updated_at`, but **never** implicitly clears `archived: true`; `archived` changes only via explicit Case metadata updates.
 
 ---
 
-## 3. Underlying Engine Primitives (5 Primitives)
+## 3. Optional Deployment Profile: Multi-Tenant & Auth
 
-The document engine converges on **5 orthogonal primitives**. Following **Progressive Disclosure**, `list` and `search` return only lightweight metadata and byte sizes—never full bodies.
+Single-user local deployments (such as a single-file SQLite server or local directory daemon) are fully conformant by implementing Sections 1–2 alone. Shared team or hosted deployments may optionally enable:
 
-| Primitive | Semantics & Key Parameters | Return Highlights |
-|---|---|---|
-| `list` | Without `case_id`: list non-archived Cases sorted by `updated_at DESC`, supporting `updated_since` / `tag` / `include_archived` / `limit` / `cursor`. With `case_id`: list all flat files in that Case in one shot (including `golden-order.md` and `history.md`). | Lightweight rows: `id / title(or filename) / archived / revision / lines / bytes / updated_at` |
-| `search` | Full-text query `q` with optional `case_id` / `include_archived` / `limit` (covers `Index`, Free Docs, and both ledgers). | Hits: `case_id / filename(or index) / line / snippet / revision / lines / bytes` |
-| `read` | Read `Index` (omit `filename`) or a specific `filename`; supports 1-based inclusive line ranges `start_line / end_line` (default cap 400 lines or 32 KiB) and `at_revision`. | Full metadata + line-numbered `body` + `total_lines / start_line / end_line / has_more` |
-| `write` | Create Case (`scaffold=true` initializes `Index`, empty `golden-order.md`, and empty `history.md`); update `Index` via `sections` or update `title/archived/tags`; create/overwrite Free Docs (`body`) or apply targeted `edits: [{old, new}]`; soft-delete Free Docs. | Receipt: `id / revision / lines / bytes / updated_at / replayed` + optional `warnings` (e.g. `INDEX_TOO_LARGE`; returns fresh `revision` so consecutive edits need no re-read) |
-| `append` | Append structured entry to an append-only ledger (`golden-order.md` / `history.md`; atomic `#n`, date, `supersedes` validation). | Receipt: `id / revision / entry(#n) / lines / updated_at / replayed` |
+- **Tenant Isolation**: Every read, list, search, and write is strictly scoped to the credential's `tenant`; cross-tenant data is invisible and unwritable.
+- **Verified Attribution**: Derive `actor` from authenticated credentials for `created_by` / `updated_by`.
+- **Read-Only Credential Isolation**: Read-only credentials expose only the 3 read tools (`folio_list`, `folio_search`, `folio_read`) in MCP `tools/list`, and reject any write call with `FORBIDDEN`.
 
-For the agent-facing semantic layer, see **[spec/mcp.en.md](./mcp.en.md)**.
+See **[spec/mcp.en.md](./mcp.en.md)** for the agent-facing MCP tool surface, error codes, and black-box conformance checklist.

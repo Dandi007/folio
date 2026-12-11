@@ -1,94 +1,96 @@
 [简体中文](./mcp.md) | **English**
 
-# Folio Semantic MCP Specification (v1)
+# Folio MCP Tool Specification (v1)
 
-> This document specifies the agent-facing MCP tool surface, error codes, `initialize` instructions, and black-box conformance checklist.
-> The MCP layer sits thinly over the [5 engine primitives](./engine.en.md), encoding first-class rules directly into tool names and schemas (see [ADR-0002](../adr/0002-semantic-mcp-over-engine-primitives.en.md)).
+> This specification defines the MCP tool surface exposed to AI agents, error codes, `initialize` instructions, and the black-box conformance checklist.
+> Built directly on the [Data Model & Write-Gate Contract](./engine.en.md), it aligns with native LLM file ergonomics while enforcing first-class guardrails (see [ADR-0004](../adr/0004-flat-case-and-llm-ergonomic-edits.en.md) and [ADR-0006](../adr/0006-simplify-v1-contract.en.md)).
 
 ---
 
-## 1. Tool Inventory (10 Tools; Read-Only Credentials Expose Only the First 3)
+## 1. Tool Surface (10 tools total; read-only credentials expose only the first 3 when Auth is enabled)
 
-### 1.1 Read & Discovery (3 tools, read-only safe)
+### 1.1 Read & Discover (3 tools, read-only safe)
 
 1. **`folio_list`**
    - Input: `case_id?`, `updated_since?` (ISO 8601 lower bound), `tag?`, `include_archived?` (default `false`), `limit?`, `cursor?`
-   - Behavior: lists non-archived Cases sorted by `updated_at DESC` when `case_id` is omitted; lists all flat files inside the Case in one shot (with `revision`, `lines`, and `bytes`) when `case_id` is provided.
+   - Behavior: Without `case_id`, lists non-archived Cases sorted by `updated_at` descending (lightweight metadata only). With `case_id`, lists all flat files in that Case in one shot (including `index.md`, `golden-order.md`, `history.md`, and all free docs with `revision`, `lines`, `bytes`, `updated_at`).
 2. **`folio_search`**
    - Input: `q` (required), `case_id?`, `include_archived?` (default `false`), `limit?`
-   - Behavior: full-text search across or within a Case (including `History` chunks), returning lightweight hits with `filename`, **matching `line` number**, `snippet`, and `revision`.
+   - Behavior: Full-text search across Cases or scoped to one Case (covering `index.md`, free docs, and both ledgers), returning lightweight hits with `case_id`, `filename`, **matching `line` number**, `snippet`, `revision`, `lines`, and `bytes`.
 3. **`folio_read`**
-   - Input: `case_id` (required), `filename?` (omit for `Index`; `"golden-order.md"` / `"history.md"` for ledgers; any flat filename for Free Docs), `start_line?`, `end_line?` (1-based inclusive), `at_revision?`
-   - Behavior: reads a line-numbered slice or historical revision snapshot (returning `total_lines` and `has_more`) without forcing full-file loads.
+   - Input: `case_id` (required), `filename?` (defaults to `"index.md"`), `start_line?`, `end_line?` (1-based inclusive range; default cap 400 lines or 32 KiB), `at_revision?`
+   - Behavior: Returns full file metadata plus line-numbered content and `total_lines / start_line / end_line / has_more` without forcing full-file loads.
 
-### 1.2 Case & First-Class Writes (4 tools)
+### 1.2 Case Metadata (2 tools)
 
 4. **`folio_create_case`**
-   - Input: `title` (required), `sections?`, `tags?`, `request_id?`
-   - Behavior: creates a Case with an initialized `Index` skeleton (required sections pinned at top) and empty append-only `golden-order.md` and `history.md`.
-5. **`folio_update_index`**
-   - Input: `case_id` (required), `expected_revision` (required), `sections?` (`Record<string, string | null>` — only pass changed sections; `null` deletes non-required sections), `title?`, `archived?`, `tags?`, `request_id?`
-   - Behavior: incrementally updates the one-page `Index` in final state and/or explicitly updates Case metadata/archive flag; emits `INDEX_TOO_LARGE` warning if rendered `Index` exceeds `8 KiB`.
-6. **`folio_add_golden_order`**
-   - Input: `case_id` (required), `title` (single-line summary, required), `quote` (key human quote, required), `source?` (provenance such as session/message ID or timestamp), `points?` (aligned bullet points), `supersedes?` (array of superseded `#n` positive integers), `request_id?`
-   - Behavior: dedicated append-only entry writer for `golden-order.md`.
-7. **`folio_append_history`**
-   - Input: `case_id` (required), `title` (single-line summary, required), `body` (progress, milestone evidence, or superseded context for this chunk, required; no unfenced H1–H3 headings), `supersedes?` (optional array of superseded `#n` history numbers), `request_id?`
-   - Behavior: dedicated append-only chunk writer for `history.md`. **No generic `append` tool is exposed**, keeping both ledgers unmistakable.
+   - Input: `title` (required), `index_body?` (optional initial `index.md` body; minimal default scaffold generated if omitted), `tags?`
+   - Behavior: Creates a Case (`revision=1`) along with `index.md` (`revision=1`) and empty append-only `golden-order.md` and `history.md`.
+5. **`folio_update_case`**
+   - Input: `case_id` (required), `expected_revision` (required, Case metadata revision), `title?`, `archived?`, `tags?`
+   - Behavior: Explicitly updates Case-level metadata or archive state, fully decoupled from file revisions. Returns updated Case `revision` and `updated_at`.
 
-### 1.3 Free Doc Writes & Edits (3 tools, matching native LLM `Write / Edit` habits)
+### 1.3 Append-Only Ledgers (2 tools)
+
+6. **`folio_add_golden_order`**
+   - Input: `case_id` (required), `title` (single-line summary, required), `quote` (key human quote, required), `source?` (provenance such as session/msg ID or timestamp), `points?` (aligned bullet points), `supersedes?` (positive entry numbers replaced)
+   - Behavior: Appends a numbered entry to `golden-order.md`, atomically allocating `#n` and validating `supersedes`. Returns `revision / entry(#n) / lines / bytes / updated_at`.
+7. **`folio_append_history`**
+   - Input: `case_id` (required), `title` (single-line summary, required), `body` (milestone progress, key evidence, or superseded context for this chunk, required)
+   - Behavior: Appends a numbered process chunk to `history.md`, atomically allocating `#n`. **No generic `append` tool is exposed**, keeping both ledgers orthogonal and misuse-proof.
+
+### 1.4 Uniform File Write & Edit (3 tools, covering `index.md` and all free docs)
 
 8. **`folio_write_doc`**
-   - Input: `case_id` (required), `filename` (required, flat filename—`/`, `"golden-order.md"`, and `"history.md"` forbidden), `body` (required), `expected_revision?` (omit on create; required on full overwrite), `meta?` (e.g. binary pointer `url` / `sha256`), `request_id?`
-   - Behavior: creates a Free Doc or replaces its full content; receipt returns the fresh `revision / lines / bytes` so follow-up edits need no re-read.
+   - Input: `case_id` (required), `filename` (required, flat filename; `/`, `"golden-order.md"`, and `"history.md"` forbidden), `body` (required), `expected_revision?` (omit when creating a new free doc; required when overwriting an existing file or `index.md`)
+   - Behavior: Creates a free doc or replaces `index.md` / an existing free doc; writing `index.md` beyond `8 KiB` succeeds with an `INDEX_TOO_LARGE` warning. Returns updated `revision / lines / bytes / updated_at` so follow-up edits require no re-read.
 9. **`folio_edit_doc`**
-   - Input: `case_id` (required), `filename` (required, `/`, `"golden-order.md"`, and `"history.md"` forbidden), `expected_revision` (required), `edits` (`[{old, new}]`, required, surgical exact replacement), `request_id?`
-   - Behavior: targeted partial edit aligned with LLM native `Edit` habits. Receipt returns fresh `revision / lines / bytes` for consecutive edits without re-reading; ambiguity errors return matching line numbers directly.
+   - Input: `case_id` (required), `filename` (required; `/`, `"golden-order.md"`, and `"history.md"` forbidden), `expected_revision` (required), `edits` (`[{old, new}]`, required, exact targeted replacements)
+   - Behavior: Targeted in-place edits matching native LLM `Edit` ergonomics for both `index.md` and free docs (editing `index.md` beyond `8 KiB` emits `INDEX_TOO_LARGE`). Returns updated `revision / lines / bytes / updated_at` for chained edits without re-reading; on ambiguous matches, returns the matching line numbers directly.
 10. **`folio_delete_doc`**
-    - Input: `case_id` (required), `filename` (required, `/`, `"golden-order.md"`, and `"history.md"` forbidden), `expected_revision` (required), `request_id?`
-    - Behavior: soft-deletes a Free Doc (snapshots preserved; recreating the same filename later continues incrementing `revision`).
+    - Input: `case_id` (required), `filename` (required; `/` and the three first-class files `"index.md"`, `"golden-order.md"`, `"history.md"` forbidden), `expected_revision` (required)
+    - Behavior: Deletes a free doc (hides it from default listings while preserving prior snapshots readable via `at_revision`).
 
 ---
 
 ## 2. MCP `initialize` Instructions
 
-During MCP `initialize`, the server returns concise `instructions` (tailored for read-write vs. read-only credentials) reminding the agent to:
+The server injects a concise prompt in MCP `initialize` `instructions` (noting read-only mode when applicable), reminding connected agents to:
 
-- Read `Index` first via `folio_read` and load Free Docs on demand rather than dumping the whole Case;
+- Read the one-page `index.md` first via `folio_read(case_id)` before selectively reading free docs;
 - Distill and align human intent before calling `folio_add_golden_order`;
-- Refresh `Index` in final state on milestone or handoff;
-- On read-only connections, apply existing context without attempting writes.
+- On milestones or handoffs, log progress to `history.md`, update authoritative free docs, and refresh `index.md` to final state.
 
 ---
 
-## 3. Error Codes
+## 3. Unified Error Codes
 
-Domain failures return normal MCP tool errors (`isError: true`) with a structured `code` and an actionable `message` so agents can self-correct:
+Business errors return standard MCP tool errors (`isError: true`) with a structured `code` and self-correcting `message`:
 
-| Code | Trigger | Agent Self-Correction |
+| Error Code | Trigger | Agent Self-Correction |
 |---|---|---|
 | `NOT_FOUND` | Case, file, or `at_revision` does not exist | Verify `case_id` or `filename` via `folio_list` |
-| `REVISION_CONFLICT` | `expected_revision` does not match current revision | Call `folio_read`, merge concurrent changes, retry with a new `request_id` |
-| `IDEMPOTENCY_CONFLICT` | Reused `request_id` with a different payload | Use a fresh `request_id` for changed content |
-| `APPEND_ONLY` | Attempted `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` on `golden-order.md` or `history.md` | Use `folio_add_golden_order` or `folio_append_history` instead |
-| `INDEX_SECTION_REQUIRED` | Attempted to delete a required `Index` section | Pass `""` to clear content; `null` is not allowed |
-| `INDEX_SECTION_HEADING` | Unfenced `#` or `##` heading inside an `Index` section body | Use `###` or deeper inside section bodies |
-| `SUPERSEDES_NOT_FOUND` | Referenced `#n` in `supersedes` does not exist | Read `golden-order.md` to verify existing entry numbers |
-| `EDIT_NOT_FOUND` / `EDIT_AMBIGUOUS` | `edits[].old` matched 0 or multiple locations (`EDIT_AMBIGUOUS` includes matching line numbers) | Add surrounding context using the returned line numbers without re-reading the whole file |
-| `INVALID_INPUT` | Filename contains `/`, length exceeded, missing required field, > 8 MiB, etc. | Fix the indicated field per error details |
-| `FORBIDDEN` | Invalid token, write attempted with read-only token, or cross-tenant access | Stop writing and report insufficient permissions |
+| `REVISION_CONFLICT` | `expected_revision` does not match current revision | Re-read via `folio_read` (or `folio_list` for Case metadata), merge concurrent changes, and retry |
+| `APPEND_ONLY` | Attempting `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` on `golden-order.md` or `history.md` | Use `folio_add_golden_order` or `folio_append_history` instead |
+| `PROTECTED_FILE` | Attempting `folio_delete_doc` on `index.md` | `index.md` cannot be deleted; update it with `folio_write_doc` or `folio_edit_doc` |
+| `SUPERSEDES_NOT_FOUND` | `supersedes` in `folio_add_golden_order` references a nonexistent `#n` | Read `golden-order.md` to confirm existing entry numbers |
+| `EDIT_NOT_FOUND` / `EDIT_AMBIGUOUS` | `edits[].old` matched zero or multiple locations (`EDIT_AMBIGUOUS` includes matching line numbers) | Add surrounding context lines using the returned line numbers—no full re-read needed |
+| `INVALID_INPUT` | Filename contains `/` or invalid chars, missing required fields, exceeds size limit, etc. | Fix the parameter indicated in the message |
+| `FORBIDDEN` *(Optional Auth Profile)* | Invalid credential, read-only credential calling a write tool, or cross-tenant access | Stop writing and report insufficient permissions |
 
 ---
 
 ## 4. Black-Box Conformance Checklist
 
-Any Folio server implementation (SQLite, MongoDB, or third-party) must pass these 8 black-box tests:
+### 4.1 Core Required Checks (6 items, all implementations)
 
-1. **Case & scaffold**: `folio_create_case` creates `revision=1` `Index` (with all required sections pinned at top) and empty `golden-order.md` and `history.md`; `tags` are lowercased and deduplicated.
-2. **`Index` write gate & size guardrail**: partial `sections` updates preserve untouched sections; `null` deletes optional sections but returns `INDEX_SECTION_REQUIRED` for required sections; unfenced `##` returns `INDEX_SECTION_HEADING` while fenced `##` is allowed; rendered `Index` > `8 KiB` succeeds with an `INDEX_TOO_LARGE` warning.
-3. **`Golden Order` & `History` append-only**: `folio_add_golden_order` and `folio_append_history` auto-number `#1`, `#2` and validate `supersedes`; `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` targeting either ledger return `APPEND_ONLY`.
-4. **Flat Free Docs & consecutive no-reread edits**: flat filenames (e.g. `survey.md`) work while nested paths (`research/a.md`, `../escape.md`) are rejected; after `folio_write_doc`, two consecutive `folio_edit_doc` calls succeed using receipt `revision` values without re-reading; `EDIT_AMBIGUOUS` returns matching line numbers.
-5. **CAS & idempotency**: stale `expected_revision` returns `REVISION_CONFLICT`; repeated `request_id` with identical payload returns `replayed: true` without incrementing `revision`; changed payload returns `IDEMPOTENCY_CONFLICT`.
-6. **Versioning & soft-delete revival**: `folio_read(at_revision=1)` returns the historical snapshot; soft-deleted Free Docs disappear from `folio_list` and continue incrementing `revision` if recreated with the same filename.
-7. **Explicit archive & line-based progressive disclosure**: writing Free Docs or appending ledgers on an `archived: true` Case keeps `archived=true`; `folio_list` sorts by `updated_at DESC`, hides archived Cases by default, and supports `updated_since`; `folio_search` returns matching line numbers including `History` chunks; `folio_read(start_line, end_line)` returns line-numbered slices and `has_more`.
-8. **Tenant & read-only isolation**: cross-tenant reads/writes are denied; read-only credentials omit write tools from `tools/list` and return `FORBIDDEN` if write tools are invoked directly.
+1. **Case Scaffold & Independent Metadata**: `folio_create_case` creates a `revision=1` Case plus `index.md`, `golden-order.md`, and `history.md`; `tags` are lowercased and deduplicated; `folio_update_case` increments Case `revision` without altering `index.md`'s revision.
+2. **First-Class Protection & `index.md` Guardrail**: `index.md` supports `folio_write_doc` / `folio_edit_doc`, succeeds above `8 KiB` with `INDEX_TOO_LARGE`, and rejects `folio_delete_doc` with `PROTECTED_FILE`; `folio_add_golden_order` auto-numbers `#1`, `#2` and validates `supersedes`; `folio_append_history` auto-numbers `#1`, `#2`; `write / edit / delete` on either ledger returns `APPEND_ONLY`.
+3. **Flat Free Docs & Chained No-Reread Edits**: Flat filenames (e.g., `survey.md`) succeed while `/` or traversal paths (`research/a.md`, `../escape.md`) fail with `INVALID_INPUT`; after `folio_write_doc`, two chained `folio_edit_doc` calls using the returned `revision` succeed without re-reading; `EDIT_AMBIGUOUS` returns matching line numbers.
+4. **Concurrency CAS & Snapshots**: Stale `expected_revision` (on Case metadata or any file) returns `REVISION_CONFLICT`; `folio_read(at_revision=1)` returns the prior snapshot; deleting a free doc hides it from `folio_list` while earlier snapshots remain readable via `at_revision`.
+5. **Explicit Archive & Recency Sorting**: Writing or appending files inside an `archived: true` Case refreshes `updated_at` without clearing `archived: true`; `folio_list` hides archived Cases by default, sorts by `updated_at` descending, and supports `updated_since` and `tag`.
+6. **Progressive Disclosure & Line-Numbered Search**: `folio_read(case_id)` without `filename` reads `index.md`; `start_line / end_line` returns line-numbered ranges and `has_more`; `folio_search` returns matching line numbers across `index.md`, `golden-order.md`, `history.md`, and free docs.
+
+### 4.2 Optional Extension Check (1 item, when Multi-Tenant & Auth Profile is enabled)
+
+7. **Tenant & Read-Only Isolation**: Cross-tenant data is invisible and unwritable; read-only credentials omit write tools from `tools/list` and return `FORBIDDEN` if a write tool is invoked directly.
