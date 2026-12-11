@@ -60,9 +60,14 @@ export interface MigrationReport {
 }
 
 function normalizeMigratedIso(raw: string | undefined, fallback = "1970-01-01T00:00:00.000Z"): string {
-  if (!raw || typeof raw !== "string") return fallback;
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  if (typeof raw !== "string") {
+    throw new FolioError("INVALID_INPUT", `Invalid migration timestamp type: ${typeof raw}`);
+  }
   const ms = Date.parse(raw);
-  if (Number.isNaN(ms)) return raw;
+  if (Number.isNaN(ms)) {
+    throw new FolioError("INVALID_INPUT", `Invalid migration timestamp '${raw}'`);
+  }
   return new Date(ms).toISOString();
 }
 
