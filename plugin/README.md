@@ -32,14 +32,16 @@
 }
 ```
 
-**单机本地 `stdio` 模式（零常驻服务、单文件 SQLite）**：
+**单机本地 `stdio` 模式（零常驻服务、单文件 SQLite，需 Node 24+）**：
+
+> 注意：MCP 客户端配置中的 `args` 不会经过 Shell 展开 `~`，`--db` 请务必填写**绝对路径**。
 
 ```json
 {
   "mcpServers": {
     "folio": {
       "command": "node",
-      "args": ["/path/to/folio/server/dist/index.js", "--stdio", "--db", "~/.local/share/folio/folio.db"]
+      "args": ["/abs/path/to/folio/server/dist/index.js", "--stdio", "--db", "/abs/path/to/folio.db"]
     }
   }
 }
