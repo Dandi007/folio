@@ -1,0 +1,6 @@
+{
+  "name": "folio",
+  "version": "0.1.0",
+  "description": "Lightweight runtime-agnostic Skill plugin for Folio (core ckpt / handover workflow and four daily habits).",
+  "skills": "./skills"
+}
