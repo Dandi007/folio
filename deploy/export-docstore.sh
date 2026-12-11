@@ -11,11 +11,11 @@ set -euo pipefail
 #   - Streams one JSON record per line (NDJSON) so multi-GB datasets never hit V8 string limits.
 #
 # Usage:
-#   # Option A: Direct host mongosh
-#   DOCSTORE_MONGO_URI="mongodb://127.0.0.1:27017/docstore" bash deploy/export-docstore.sh deploy/backups/docstore-export.ndjson
+#   # Option A: Direct host mongosh (always export to a private 0700 directory OUTSIDE the git repo)
+#   DOCSTORE_MONGO_URI="mongodb://127.0.0.1:27017/docstore" bash deploy/export-docstore.sh "${HOME}/.local/share/folio-migration/docstore-export.ndjson"
 #
 #   # Option B: Via existing MongoDB Docker container
-#   MONGO_CONTAINER="docstore-mongo-1" DOCSTORE_DB="docstore" bash deploy/export-docstore.sh deploy/backups/docstore-export.ndjson
+#   MONGO_CONTAINER="docstore-mongo-1" DOCSTORE_DB="docstore" bash deploy/export-docstore.sh "${HOME}/.local/share/folio-migration/docstore-export.ndjson"
 
 umask 077
 
@@ -30,7 +30,12 @@ DOCSTORE_MONGO_URI="${DOCSTORE_MONGO_URI:-mongodb://127.0.0.1:27017/${DOCSTORE_D
 ALLOW_EMPTY_EXPORT="${ALLOW_EMPTY_EXPORT:-0}"
 
 OUT_DIR="$(dirname "${OUT_FILE}")"
+if [[ "${OUT_DIR}" == "/tmp" || "${OUT_DIR}" == "/var/tmp" || "${OUT_DIR}" == "/" ]]; then
+  echo "[export-docstore] ERROR: refusing to export directly into shared directory '${OUT_DIR}'. Use a private 0700 directory outside the git repo." >&2
+  exit 2
+fi
 mkdir -m 0700 -p "${OUT_DIR}"
+chmod 0700 "${OUT_DIR}"
 TMP_FILE="$(mktemp "${OUT_DIR}/.export.XXXXXX")"
 chmod 600 "${TMP_FILE}"
 cleanup() {

@@ -50,9 +50,14 @@ docker run --rm --network=none \
     const utf8Bytes = (s) => Buffer.byteLength(s, "utf8");
 
     function normalizeIso(raw, fallback = "1970-01-01T00:00:00.000Z") {
-      if (!raw || typeof raw !== "string") return fallback;
+      if (raw === undefined || raw === null || raw === "") return fallback;
+      if (typeof raw !== "string") {
+        throw new Error(`Invalid timestamp type in export: ${typeof raw}`);
+      }
       const ms = Date.parse(raw);
-      if (Number.isNaN(ms)) return raw;
+      if (Number.isNaN(ms)) {
+        throw new Error(`Invalid timestamp '${raw}' in export`);
+      }
       return new Date(ms).toISOString();
     }
 
