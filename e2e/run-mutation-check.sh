@@ -98,8 +98,8 @@ for spec in "${MUTANTS[@]}"; do
       if (failedAssertions.length === 0) process.exit(1);
       const hasRealAssertionFailure = failedAssertions.some((a) =>
         (a.failureMessages || []).some((m) =>
-          /AssertionError|expected/i.test(m) &&
-          !/ECONNREFUSED|ETIMEDOUT|Test timed out|fetch failed/i.test(m),
+          /(AssertionError|\bexpected\b)/i.test(m) &&
+          !/(SyntaxError|TypeError|ReferenceError|Unexpected|ECONNREFUSED|ETIMEDOUT|Test timed out|fetch failed)/i.test(m),
         ),
       );
       if (!hasRealAssertionFailure) process.exit(1);

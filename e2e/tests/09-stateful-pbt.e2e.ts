@@ -384,7 +384,9 @@ class VerifyStateInvariantCmd implements fc.AsyncCommand<OracleCase, RealSut> {
       expect(histRead.revision).toBe(m.files.get("history.md")!.revision);
       for (const e of m.histEntries) {
         expect(histRead.body).toContain(`#${e.entry} ${e.title}`);
-        expect(histRead.body).toContain(e.body.split("\n")[0]);
+        for (const line of e.body.split("\n")) {
+          expect(histRead.body).toContain(line);
+        }
       }
     }
   }

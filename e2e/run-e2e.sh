@@ -273,11 +273,22 @@ run_migrate() {
         contentOk = false;
       }
       const rows = db.prepare("SELECT filename, body FROM files WHERE tenant = ? AND case_id = ? AND filename != ? AND deleted = 0").all(folder.tenant, folder.id, "index.md");
-      const hashes = new Set(rows.map((r) => sha(r.body)));
+      const byName = new Map(rows.map((r) => [r.filename, sha(r.body)]));
+      const allHashes = new Set(byName.values());
       for (const doc of fixture.docs.filter((d) => d.tenant === folder.tenant && d.folder_id === folder.id)) {
-        if (!hashes.has(sha(doc.body))) {
-          console.error("NDJSON doc SHA-256 missing:", folder.id, doc.title);
-          contentOk = false;
+        const expHash = sha(doc.body);
+        const isCleanFlat = !doc.title.includes("/") && !doc.title.includes("\\") && doc.title !== "index.md";
+        if (isCleanFlat) {
+          if (byName.get(doc.title) !== expHash) {
+            console.error("NDJSON per-filename SHA-256 mismatch:", folder.id, doc.title);
+            contentOk = false;
+          }
+        } else {
+          const mapped = r1.path_mappings.find((m) => m.case_id === folder.id && m.old_path === doc.title);
+          if (!mapped || byName.get(mapped.new_filename) !== expHash || !allHashes.has(expHash)) {
+            console.error("NDJSON mapped-filename SHA-256 mismatch:", folder.id, doc.title, mapped);
+            contentOk = false;
+          }
         }
       }
     }
