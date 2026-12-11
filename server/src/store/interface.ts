@@ -29,6 +29,8 @@ export interface SearchFilter {
   limit: number;
 }
 
+export type FileMetaRecord = Omit<FileRecord, "body">;
+
 export interface FolioStore {
   close(): void;
 
@@ -48,8 +50,9 @@ export interface FolioStore {
 
   // Files & Snapshots
   getFile(tenant: string, caseId: string, filename: string, includeDeleted?: boolean): FileRecord | null;
+  listFileMetas(tenant: string, caseId: string): FileMetaRecord[];
   listFiles(tenant: string, caseId: string): FileRecord[];
-  upsertFileAndSnapshot(file: FileRecord): void;
+  upsertFileAndSnapshot(file: FileRecord, opts?: { skipFts?: boolean }): void;
   markFileDeleted(tenant: string, caseId: string, filename: string, updatedAt: string, updatedBy: string): void;
   getFileSnapshot(tenant: string, caseId: string, filename: string, revision: number): FileSnapshotRecord | null;
 

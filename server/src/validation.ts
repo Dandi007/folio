@@ -19,10 +19,17 @@ export function countLines(body: string): number {
   return body.split("\n").length;
 }
 
+export function assertNoNul(field: string, value: string): void {
+  if (value.includes("\u0000")) {
+    throw new FolioError("INVALID_INPUT", `${field} must not contain NUL bytes`);
+  }
+}
+
 export function validateTitle(title: unknown): string {
   if (typeof title !== "string") {
     throw new FolioError("INVALID_INPUT", "title must be a string");
   }
+  assertNoNul("title", title);
   const trimmed = title.trim();
   if (trimmed.length === 0) {
     throw new FolioError("INVALID_INPUT", "title must not be empty");
@@ -74,6 +81,7 @@ export function validateFileBody(body: unknown, maxBytes = DEFAULT_MAX_FILE_BYTE
   if (typeof body !== "string") {
     throw new FolioError("INVALID_INPUT", "body must be a UTF-8 string");
   }
+  assertNoNul("body", body);
   const bytes = utf8Bytes(body);
   if (bytes > maxBytes) {
     throw new FolioError("INVALID_INPUT", `file size ${bytes} bytes exceeds limit of ${maxBytes} bytes`);
@@ -101,15 +109,30 @@ export function buildDefaultIndex(title: string): string {
   return `# ${title}\n\n## Goal\n\n## Status\n\n## Next\n`;
 }
 
-export function findAllMatchLines(text: string, needle: string): number[] {
+export function findAllMatchLines(text: string, needle: string, maxMatches = 20): number[] {
   const lines: number[] = [];
+  if (needle.length === 0) return lines;
+
   let pos = 0;
-  while (pos <= text.length) {
+  let scannedPos = 0;
+  let currentLine = 1;
+
+  while (pos <= text.length - needle.length) {
     const idx = text.indexOf(needle, pos);
     if (idx === -1) break;
-    const lineNo = text.slice(0, idx).split("\n").length;
-    lines.push(lineNo);
-    pos = idx + Math.max(needle.length, 1);
+
+    for (let i = scannedPos; i < idx; i++) {
+      if (text.charCodeAt(i) === 10 /* '\n' */) {
+        currentLine += 1;
+      }
+    }
+    scannedPos = idx;
+    lines.push(currentLine);
+    if (lines.length >= maxMatches) {
+      break;
+    }
+    // Advance by 1 so overlapping matches (e.g., "aa" in "aaa") are detected as ambiguous
+    pos = idx + 1;
   }
   return lines;
 }
@@ -128,6 +151,8 @@ export function applyAtomicEdits(originalBody: string, edits: unknown): string {
     if (item.old.length === 0) {
       throw new FolioError("INVALID_INPUT", `edits[${i}].old must not be empty`);
     }
+    assertNoNul(`edits[${i}].old`, item.old);
+    assertNoNul(`edits[${i}].new`, item.new);
 
     const matchLines = findAllMatchLines(working, item.old);
     if (matchLines.length === 0) {
@@ -146,6 +171,17 @@ export function applyAtomicEdits(originalBody: string, edits: unknown): string {
   }
 
   return working;
+}
+
+function truncateUtf8ToBytes(str: string, maxBytes: number): string {
+  const buf = Buffer.from(str, "utf8");
+  if (buf.length <= maxBytes) return str;
+  let end = maxBytes;
+  // Back up over UTF-8 continuation bytes (10xxxxxx)
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return buf.subarray(0, end).toString("utf8");
 }
 
 export interface SlicedBody {
@@ -185,11 +221,17 @@ export function sliceLineRange(
   const selected: string[] = [];
   let accBytes = 0;
   let actualEnd = start - 1;
+  let lineTruncated = false;
 
   for (let lineNo = start; lineNo <= requestedEnd; lineNo++) {
     const formatted = `${lineNo}: ${allLines[lineNo - 1]}`;
     const nextBytes = utf8Bytes(formatted) + (selected.length > 0 ? 1 : 0);
-    if (endLine === undefined && selected.length > 0 && accBytes + nextBytes > maxBytes) {
+    if (endLine === undefined && accBytes + nextBytes > maxBytes) {
+      if (selected.length === 0) {
+        selected.push(truncateUtf8ToBytes(formatted, maxBytes));
+        actualEnd = lineNo;
+        lineTruncated = true;
+      }
       break;
     }
     selected.push(formatted);
@@ -202,7 +244,7 @@ export function sliceLineRange(
     total_lines: total,
     start_line: start,
     end_line: actualEnd,
-    has_more: actualEnd < total,
+    has_more: lineTruncated || actualEnd < total,
   };
 }
 
@@ -226,12 +268,20 @@ export function formatEntryDate(now: Date): string {
   return now.toISOString().slice(0, 10);
 }
 
-export function parseMaxEntryNumber(body: string): number {
+export function parseEntryNumbers(body: string): Set<number> {
   const re = /^###\s+\d{4}-\d{2}-\d{2}\s+·\s+#(\d+)\b/gm;
-  let max = 0;
+  const nums = new Set<number>();
   for (const m of body.matchAll(re)) {
     const n = Number(m[1]);
-    if (Number.isInteger(n) && n > max) max = n;
+    if (Number.isInteger(n) && n >= 1) nums.add(n);
+  }
+  return nums;
+}
+
+export function parseMaxEntryNumber(body: string): number {
+  let max = 0;
+  for (const n of parseEntryNumbers(body)) {
+    if (n > max) max = n;
   }
   return max;
 }
@@ -274,8 +324,28 @@ export function validateSingleLine(field: string, value: unknown): string {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new FolioError("INVALID_INPUT", `${field} must be a non-empty string`);
   }
+  assertNoNul(field, value);
   if (/[\r\n]/.test(value)) {
     throw new FolioError("INVALID_INPUT", `${field} must be a single line`);
   }
   return value.trim();
+}
+
+export function validateNonEmptyText(field: string, value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new FolioError("INVALID_INPUT", `${field} must be a non-empty string`);
+  }
+  assertNoNul(field, value);
+  return value.trim();
+}
+
+export function normalizeIsoTimestamp(field: string, value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new FolioError("INVALID_INPUT", `${field} must be a valid ISO-8601 timestamp string`);
+  }
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) {
+    throw new FolioError("INVALID_INPUT", `${field} is not a valid ISO-8601 timestamp: '${value}'`);
+  }
+  return new Date(ms).toISOString();
 }

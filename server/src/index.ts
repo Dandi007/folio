@@ -43,8 +43,17 @@ async function main() {
   }
 
   const port = Number(getArgValue(args, "--port") ?? process.env.FOLIO_PORT ?? 8080);
-  const host = getArgValue(args, "--host") ?? process.env.FOLIO_HOST ?? "0.0.0.0";
   const authMode = (process.env.FOLIO_AUTH_MODE ?? "token").toLowerCase() === "local" ? "local" : "token";
+  const defaultHost = authMode === "local" ? "127.0.0.1" : "0.0.0.0";
+  const host = getArgValue(args, "--host") ?? process.env.FOLIO_HOST ?? defaultHost;
+
+  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
+  if (authMode === "local" && !isLoopback && process.env.FOLIO_ALLOW_INSECURE_LOCAL_BIND !== "1") {
+    throw new Error(
+      `Refusing to bind unauthenticated local mode to non-loopback host '${host}'. ` +
+        `Use loopback (127.0.0.1), switch to FOLIO_AUTH_MODE=token, or explicitly set FOLIO_ALLOW_INSECURE_LOCAL_BIND=1.`,
+    );
+  }
   const auth = new TokenAuth(store);
 
   const server = createFolioHttpServer({ service, auth, authMode });
