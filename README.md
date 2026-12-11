@@ -46,4 +46,5 @@ Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 和存储�
 - [spec/engine.md](./spec/engine.md)（[English](./spec/engine.en.md)）— 数据模型与写门契约：Case/File 模型、4 条核心不变量与可选多租户扩展（存储无关）
 - [spec/mcp.md](./spec/mcp.md)（[English](./spec/mcp.en.md)）— MCP 工具规范：10 个语义工具、错误码与黑盒一致性清单
 - [spec/skill.md](./spec/skill.md)（[English](./spec/skill.en.md)）— Plugin（Skill）契约：核心 `ckpt` Skill 与四条日常纪律
+- [spec/testing.md](./spec/testing.md)（[English](./spec/testing.en.md)）— 端到端测试与验收规范：纯 Docker 黑盒 E2E、状态机模型对照与分层防线
 - [adr/README.md](./adr/README.md)（[English](./adr/README.en.md)）— 架构决策记录（ADR）：关键取舍与背后原因

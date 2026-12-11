@@ -46,4 +46,5 @@ Folio is runtime-agnostic, storage-agnostic, and organized cleanly into 4 layers
 - [spec/engine.en.md](./spec/engine.en.md) ([简体中文](./spec/engine.md)) — Data model & write-gate contract: Case/File schemas, 4 core invariants, and optional multi-tenant profile (storage-agnostic)
 - [spec/mcp.en.md](./spec/mcp.en.md) ([简体中文](./spec/mcp.md)) — MCP tool spec: 10 semantic tools, error codes, and black-box conformance checklist
 - [spec/skill.en.md](./spec/skill.en.md) ([简体中文](./spec/skill.md)) — Plugin (Skill) contract: core `ckpt` Skill and four daily habits
+- [spec/testing.en.md](./spec/testing.en.md) ([简体中文](./spec/testing.md)) — End-to-end testing & verification spec: pure-Docker black-box E2E, stateful model-based testing, and tiered gates
 - [adr/README.en.md](./adr/README.en.md) ([简体中文](./adr/README.md)) — Architecture Decision Records (ADRs): key trade-offs and rationale

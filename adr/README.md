@@ -17,3 +17,4 @@
 | [0004](./0004-flat-case-and-llm-ergonomic-edits.md) | Case 平铺单层文件与顺应大模型直觉的读写编辑接口 | Accepted |
 | [0005](./0005-history-ledger-ckpt-and-drop-status-enum.md) | 纳入 `History` 过程账本、定义 `ckpt` Skill，并砍掉 `status` 四态枚举 | Amended by 0006 |
 | [0006](./0006-simplify-v1-contract.md) | 精简 v1 核心契约——统一 `index.md` 文件模型、去除冗余约束并解耦多租户扩展 | Accepted |
+| [0007](./0007-docker-blackbox-e2e-and-stateful-verification.md) | 以纯 Docker 黑盒端到端测试、状态机模型对照与分层防线作为核心验收体系 | Accepted |
