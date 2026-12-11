@@ -1,0 +1,183 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getEnv, makeTempDbPath, uniq } from "./helpers/env.js";
+import { FolioTestClient, type FolioWarning } from "./helpers/mcp-client.js";
+
+describe("02. First-Class Citizens & Input Guardrails (black-box E2E)", () => {
+  let client: FolioTestClient;
+  const stdioDb = getEnv().transport === "stdio" ? makeTempDbPath("02-guard-") : undefined;
+
+  beforeAll(async () => {
+    client = await FolioTestClient.connect({ stdioDbPath: stdioDb, clientName: "e2e-02-guardrails" });
+  });
+
+  afterAll(async () => {
+    await client?.close();
+  });
+
+  it("protects index.md from deletion and enforces exact 8 KiB UTF-8 soft warning boundary", async () => {
+    const c = await client.callOk<{ id: string }>("folio_create_case", {
+      title: `Index Guardrails ${uniq("case")}`,
+    });
+
+    // Cannot delete index.md
+    const delErr = await client.callErr("folio_delete_doc", {
+      case_id: c.id,
+      filename: "index.md",
+      expected_revision: 1,
+    });
+    expect(delErr.code).toBe("PROTECTED_FILE");
+
+    // Exact 8192 bytes in UTF-8 (using multi-byte Chinese chars + ASCII padding): MUST NOT warn
+    const zhChunk = "中".repeat(2730); // 2730 * 3 = 8190 bytes
+    const exact8192 = `${zhChunk}ab`; // 8192 bytes
+    expect(Buffer.byteLength(exact8192, "utf8")).toBe(8192);
+
+    const rOk = await client.callOk<{ revision: number; warnings?: FolioWarning[] }>("folio_write_doc", {
+      case_id: c.id,
+      filename: "index.md",
+      expected_revision: 1,
+      body: exact8192,
+    });
+    expect(rOk.revision).toBe(2);
+    expect(rOk.warnings?.some((w) => w.code === "INDEX_TOO_LARGE")).toBeFalsy();
+
+    // 8193 UTF-8 bytes via folio_edit_doc: MUST succeed AND include INDEX_TOO_LARGE warning
+    const rWarn = await client.callOk<{ revision: number; bytes: number; warnings?: FolioWarning[] }>(
+      "folio_edit_doc",
+      {
+        case_id: c.id,
+        filename: "index.md",
+        expected_revision: 2,
+        edits: [{ old: "ab", new: "abc" }],
+      },
+    );
+    expect(rWarn.revision).toBe(3);
+    expect(rWarn.bytes).toBe(8193);
+    expect(rWarn.warnings?.some((w) => w.code === "INDEX_TOO_LARGE")).toBe(true);
+  });
+
+  it("enforces append-only ledgers for golden-order.md (with supersedes) and history.md", async () => {
+    const c = await client.callOk<{ id: string }>("folio_create_case", {
+      title: `Ledgers ${uniq("case")}`,
+    });
+
+    // Append Golden Order #1 and #2 (superseding #1)
+    const go1 = await client.callOk<{ entry: number; revision: number }>("folio_add_golden_order", {
+      case_id: c.id,
+      title: "初始原则",
+      quote: "先把测试做扎实",
+      source: "e2e-session-1",
+      points: ["端到端黑盒优先"],
+    });
+    expect(go1.entry).toBe(1);
+
+    const go2 = await client.callOk<{ entry: number; revision: number }>("folio_add_golden_order", {
+      case_id: c.id,
+      title: "补充原则",
+      quote: "纯 Docker 隔离且支持多租户",
+      supersedes: [1],
+    });
+    expect(go2.entry).toBe(2);
+
+    // Invalid supersedes target must fail with SUPERSEDES_NOT_FOUND
+    const badSup = await client.callErr("folio_add_golden_order", {
+      case_id: c.id,
+      title: "不存在的取代",
+      quote: "测试越界编号",
+      supersedes: [999],
+    });
+    expect(badSup.code).toBe("SUPERSEDES_NOT_FOUND");
+
+    // Read golden-order.md and verify both entries are present
+    const goRead = await client.callOk<{ body: string }>("folio_read", {
+      case_id: c.id,
+      filename: "golden-order.md",
+    });
+    expect(goRead.body).toContain("#1");
+    expect(goRead.body).toContain("#2");
+    expect(goRead.body).toContain("先把测试做扎实");
+
+    // Append History #1 and #2
+    const h1 = await client.callOk<{ entry: number }>("folio_append_history", {
+      case_id: c.id,
+      title: "阶段一完成",
+      body: "已完成初始化验证。",
+    });
+    expect(h1.entry).toBe(1);
+
+    const h2 = await client.callOk<{ entry: number }>("folio_append_history", {
+      case_id: c.id,
+      title: "阶段二完成",
+      body: "已验证并发与多租户边界。",
+    });
+    expect(h2.entry).toBe(2);
+
+    // Any write/edit/delete against golden-order.md or history.md must fail with APPEND_ONLY
+    for (const ledger of ["golden-order.md", "history.md"]) {
+      const wErr = await client.callErr("folio_write_doc", {
+        case_id: c.id,
+        filename: ledger,
+        expected_revision: 1,
+        body: "tamper",
+      });
+      expect(wErr.code).toBe("APPEND_ONLY");
+
+      const eErr = await client.callErr("folio_edit_doc", {
+        case_id: c.id,
+        filename: ledger,
+        expected_revision: 1,
+        edits: [{ old: "#1", new: "#99" }],
+      });
+      expect(eErr.code).toBe("APPEND_ONLY");
+
+      const dErr = await client.callErr("folio_delete_doc", {
+        case_id: c.id,
+        filename: ledger,
+        expected_revision: 1,
+      });
+      expect(dErr.code).toBe("APPEND_ONLY");
+    }
+  });
+
+  it("rejects illegal filenames, invalid titles, and files exceeding 1 MiB default limit", async () => {
+    const emptyTitle = await client.callErr("folio_create_case", { title: "   " });
+    expect(emptyTitle.code).toBe("INVALID_INPUT");
+
+    const longTitle = await client.callErr("folio_create_case", { title: "a".repeat(301) });
+    expect(longTitle.code).toBe("INVALID_INPUT");
+
+    const c = await client.callOk<{ id: string }>("folio_create_case", {
+      title: `Filename Validation ${uniq("case")}`,
+    });
+
+    const illegalFilenames = [
+      "",
+      ".",
+      "..",
+      "research/a.md",
+      "../escape.md",
+      "a\\b.md",
+      "bad\u0000name.md",
+      "bad\nname.md",
+      `${"x".repeat(256)}.md`,
+    ];
+
+    for (const filename of illegalFilenames) {
+      const err = await client.callErr("folio_write_doc", {
+        case_id: c.id,
+        filename,
+        body: "content",
+      });
+      expect(err.code, `expected INVALID_INPUT for filename=${JSON.stringify(filename)}`).toBe("INVALID_INPUT");
+    }
+
+    // Exceed 1 MiB (1,048,576 bytes)
+    const oversized = "x".repeat(1024 * 1024 + 1);
+    const sizeErr = await client.callErr("folio_write_doc", {
+      case_id: c.id,
+      filename: "too-big.md",
+      body: oversized,
+    });
+    expect(sizeErr.code).toBe("INVALID_INPUT");
+  });
+});
