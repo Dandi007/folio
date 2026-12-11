@@ -22,7 +22,7 @@ MUTANTS=(
   "inv3-shift-index-8kib-threshold|server/src/validation.ts|bytes > INDEX_WARN_BYTES|bytes >= INDEX_WARN_BYTES|tests/02-first-class-guardrails.e2e.ts"
   "inv4-clear-archive-on-write|server/src/store/sqlite.ts|SET updated_at = \\? WHERE tenant = \\? AND id = \\?|SET updated_at = ?, archived = 0 WHERE tenant = ? AND id = ?|tests/03-search-and-listing.e2e.ts"
   "auth-bypass-readonly-scope|server/src/mcp/server.ts|actor\\.scope !== \"write\"|false|tests/05-multitenant-auth.e2e.ts"
-  "tenant-drop-fts-filter|server/src/store/sqlite.ts|AND f\\.tenant = \\?|AND 1 = 1|tests/05-multitenant-auth.e2e.ts"
+  "tenant-drop-fts-filter|server/src/store/sqlite.ts|AND f\\.tenant = \\?|AND (f.tenant = ? OR 1 = 1)|tests/05-multitenant-auth.e2e.ts"
 )
 
 KILLED=0
@@ -47,7 +47,7 @@ for spec in "${MUTANTS[@]}"; do
     const fs = require("node:fs");
     const [file, pattern, repl] = process.argv.slice(1);
     const src = fs.readFileSync(file, "utf8");
-    const re = new RegExp(pattern);
+    const re = new RegExp(pattern, "g");
     if (!re.test(src)) { process.stdout.write("0"); process.exit(0); }
     fs.writeFileSync(file, src.replace(re, repl), "utf8");
     process.stdout.write("1");

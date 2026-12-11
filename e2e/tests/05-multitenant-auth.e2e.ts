@@ -81,6 +81,7 @@ describe("05. Multi-Tenant Zero-Leak Isolation & Auth Security (HTTP E2E)", () =
   it("exposes all 10 tools to write tokens and strictly only 3 read tools to read-only tokens; rejects direct write calls with FORBIDDEN", async () => {
     expect(await clientAWrite.listToolNames()).toEqual(ALL_TOOLS);
     expect(await clientARead.listToolNames()).toEqual(READ_TOOLS);
+    expect(clientARead.getInstructions()?.toLowerCase()).toContain("read-only");
 
     const c = await clientAWrite.callOk<{ id: string }>("folio_create_case", {
       title: `ReadOnly Guard ${uniq("case")}`,
