@@ -18,8 +18,9 @@ RUN_ID="$(date +%Y%m%d-%H%M%S)-$$-$RANDOM"
 PROJECT_BASE="folio-e2e-${RUN_ID}"
 SERVER_IMAGE="folio-server:e2e-${RUN_ID}"
 E2E_IMAGE="folio-e2e-runner:e2e-${RUN_ID}"
-E2E_OUT="${E2E_OUT:-/tmp/folio-e2e/${RUN_ID}}"
-mkdir -p "${E2E_OUT}"
+E2E_OUT_BASE="${E2E_OUT:-/tmp/folio-e2e}"
+mkdir -p "${E2E_OUT_BASE}"
+RUN_OUT="$(mktemp -d "${E2E_OUT_BASE%/}/run-${RUN_ID}-XXXXXX")"
 
 ACTIVE_PROJECTS=()
 
@@ -28,7 +29,7 @@ cleanup() {
   for proj in "${ACTIVE_PROJECTS[@]:-}"; do
     if [[ -n "${proj}" ]]; then
       if [[ "${exit_code}" -ne 0 ]]; then
-        docker compose -p "${proj}" -f "${COMPOSE_FILE}" logs --no-color > "${E2E_OUT}/${proj}.logs.txt" 2>&1 || true
+        docker compose -p "${proj}" -f "${COMPOSE_FILE}" logs --no-color > "${RUN_OUT}/${proj}.logs.txt" 2>&1 || true
       fi
       docker compose -p "${proj}" -f "${COMPOSE_FILE}" --profile runner down -v --remove-orphans >/dev/null 2>&1 || true
     fi
@@ -36,9 +37,9 @@ cleanup() {
   docker image rm -f "${E2E_IMAGE}" "${SERVER_IMAGE}" >/dev/null 2>&1 || true
   if [[ "${exit_code}" -ne 0 ]]; then
     echo ""
-    echo "[e2e] FAILED (exit=${exit_code}). Diagnostic logs saved to: ${E2E_OUT}"
+    echo "[e2e] FAILED (exit=${exit_code}). Diagnostic logs saved to: ${RUN_OUT}"
   else
-    rm -rf "${E2E_OUT}"
+    rm -rf "${RUN_OUT}"
     echo ""
     echo "[e2e] ALL SELECTED PHASES PASSED (${MODE})."
   fi
@@ -99,6 +100,10 @@ assert_no_plaintext_tokens() {
     const fs = require("node:fs");
     const tokens = process.argv.slice(1).filter(Boolean);
     const files = ["/data/folio.db", "/data/folio.db-wal", "/data/folio.db-shm"].filter(f => fs.existsSync(f));
+    if (files.length === 0) {
+      console.error("SECURITY CHECK FAILED: 0 SQLite DB files found under /data to scan for plaintext tokens");
+      process.exit(1);
+    }
     for (const f of files) {
       const buf = fs.readFileSync(f);
       for (const tok of tokens) {
@@ -154,6 +159,12 @@ run_core_http() {
     read -r -a test_files <<< "${E2E_ONLY_TESTS}"
   fi
 
+  local vitest_args=("${test_files[@]}")
+  if [[ -n "${E2E_VITEST_JSON_OUT:-}" ]]; then
+    vitest_args+=(--reporter=default --reporter=json --outputFile=/state/vitest-results.json)
+  fi
+
+  local vitest_rc=0
   FOLIO_TRANSPORT="http" \
   FOLIO_TOKEN_A_WRITE="${tok_a_write}" \
   FOLIO_TOKEN_A_READ="${tok_a_read}" \
@@ -162,7 +173,15 @@ run_core_http() {
   FOLIO_TOKEN_EXPIRED="${tok_exp}" \
   FOLIO_TOKEN_REVOKED="${tok_rev}" \
   dc "${proj}" --profile runner run --rm e2e-runner \
-    npx vitest run "${test_files[@]}"
+    npx vitest run "${vitest_args[@]}" || vitest_rc=$?
+
+  if [[ -n "${E2E_VITEST_JSON_OUT:-}" ]]; then
+    mkdir -p "$(dirname "${E2E_VITEST_JSON_OUT}")"
+    dc "${proj}" --profile runner run --rm -T e2e-runner \
+      node -e 'const fs=require("node:fs"); if (fs.existsSync("/state/vitest-results.json")) process.stdout.write(fs.readFileSync("/state/vitest-results.json","utf8"));' \
+      > "${E2E_VITEST_JSON_OUT}" 2>/dev/null || true
+  fi
+  return "${vitest_rc}"
 }
 
 run_restart() {
@@ -212,7 +231,7 @@ run_migrate() {
   dc "${proj}" exec -T folio-server node dist/cli.js migrate-docstore \
     --db /data/folio.db \
     --input /fixtures/docstore-export.sample.json \
-    --dry-run --json > "${E2E_OUT}/migration-dry-run.json"
+    --dry-run --json > "${RUN_OUT}/migration-dry-run.json"
 
   echo "[e2e] Phase C.2: Running real migration (pass 1)..."
   local report_json
@@ -227,6 +246,32 @@ run_migrate() {
     --db /data/folio.db \
     --input /fixtures/docstore-export.sample.json \
     --json)"
+
+  echo "[e2e] Phase C.4: Verifying streaming NDJSON migration parity in isolated temp DB..."
+  dc "${proj}" exec -T folio-server node -e '
+    const fs = require("node:fs");
+    const cp = require("node:child_process");
+    const fixture = JSON.parse(fs.readFileSync("/fixtures/docstore-export.sample.json", "utf8"));
+    const lines = [
+      ...fixture.folders.map((f) => JSON.stringify({ kind: "folder", ...f })),
+      ...fixture.docs.map((d) => JSON.stringify({ kind: "doc", ...d })),
+    ];
+    fs.writeFileSync("/tmp/e2e-sample.ndjson", lines.join("\n") + "\n", "utf8");
+    const r1 = JSON.parse(cp.execFileSync("node", ["dist/cli.js", "migrate-docstore", "--db", "/tmp/e2e-ndjson.db", "--input", "/tmp/e2e-sample.ndjson", "--json"], { encoding: "utf8" }));
+    const r2 = JSON.parse(cp.execFileSync("node", ["dist/cli.js", "migrate-docstore", "--db", "/tmp/e2e-ndjson.db", "--input", "/tmp/e2e-sample.ndjson", "--json"], { encoding: "utf8" }));
+    for (const p of ["/tmp/e2e-sample.ndjson", "/tmp/e2e-ndjson.db", "/tmp/e2e-ndjson.db-wal", "/tmp/e2e-ndjson.db-shm"]) {
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    }
+    if (r1.cases_imported !== fixture.folders.length || r2.cases_imported !== 0) {
+      console.error("NDJSON migration parity failed:", { r1, r2 });
+      process.exit(1);
+    }
+    if (!r1.path_mappings.some((m) => m.case_id === "wf-aa1001" && m.old_path === "index.md" && m.new_filename !== "index.md")) {
+      console.error("NDJSON migration missed index.md collision mapping:", r1.path_mappings);
+      process.exit(1);
+    }
+    console.log(`[e2e] Streaming NDJSON migration parity verified (${r1.cases_imported} cases, ${r1.files_imported} files).`);
+  '
 
   local tok_personal_json tok_company_json tok_personal tok_company
   tok_personal_json="$(issue_token "${proj}" --tenant personal --actor user:qinglin --scope write --label e2e-mig-personal)"

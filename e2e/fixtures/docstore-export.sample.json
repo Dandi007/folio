@@ -125,6 +125,17 @@
       "body": "# 书记员记录\n\n多层中文子目录文件样本：白泽日志片段。\n"
     },
     {
+      "folder_id": "wf-aa1001",
+      "tenant": "personal",
+      "title": "index.md",
+      "revision": 4,
+      "created_at": "2026-12-03T02:00:00.000Z",
+      "updated_at": "2026-12-03T02:05:00.000Z",
+      "created_by": "raft:developer",
+      "updated_by": "raft:developer",
+      "body": "# Colliding Flat Index Doc\n\n与 folder 封面同名的平铺材料：绝不能覆盖 Case 封面 index.md，必须消歧并保留双份正文。\n"
+    },
+    {
       "folder_id": "wf-ee5005",
       "tenant": "company-team",
       "title": "secret-notes.md",

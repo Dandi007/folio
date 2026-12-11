@@ -132,23 +132,26 @@ describe("08. Docstore -> Folio Full-Fidelity Migration E2E (Docker)", () => {
     expect(migLarge.bytes).toBe(Buffer.byteLength(srcLarge.body, "utf8"));
     expect(sha256(stripLineNumbers(migLarge.body))).toBe(sha256(srcLarge.body));
 
-    // 2) Check wf-aa1001 files: index.md + 5 migrated docs = 6 flat files, none containing '/'
+    // 2) Check wf-aa1001 files: index.md + 6 migrated docs = 7 flat files, none containing '/'
     const filesRes = await personalClient.callOk<{ files: Array<{ filename: string; bytes: number }> }>(
       "folio_list",
       { case_id: "wf-aa1001" },
     );
-    expect(filesRes.files).toHaveLength(6);
+    expect(filesRes.files).toHaveLength(7);
     for (const f of filesRes.files) {
       expect(f.filename).not.toContain("/");
     }
 
-    // Verify path_mappings recorded flattened paths and disambiguated collision between
-    // `artifacts/metrics-report.md` and `artifacts__metrics-report.md`
+    // Verify path_mappings recorded flattened paths, disambiguated collision between
+    // `artifacts/metrics-report.md` and `artifacts__metrics-report.md`, AND disambiguated flat `index.md`
     expect(pass1.path_mappings.some((m) => m.old_path === "artifacts/metrics-report.md")).toBe(true);
     expect(pass1.path_mappings.some((m) => m.old_path === "书记员/session-01/log.md")).toBe(true);
+    expect(pass1.path_mappings.some((m) => m.case_id === "wf-aa1001" && m.old_path === "index.md" && m.new_filename !== "index.md")).toBe(true);
 
-    // Every source doc body SHA-256 must match exactly one migrated file in wf-aa1001
+    // Every source doc body SHA-256 must match exactly one migrated file in wf-aa1001,
+    // AND index.md specifically MUST remain the original folder cover (never overwritten by flat doc index.md).
     const migratedHashes = new Set<string>();
+    let migratedCoverHash = "";
     for (const f of filesRes.files) {
       const read = await personalClient.callOk<{ body: string }>("folio_read", {
         case_id: "wf-aa1001",
@@ -156,10 +159,13 @@ describe("08. Docstore -> Folio Full-Fidelity Migration E2E (Docker)", () => {
         start_line: 1,
         end_line: 400,
       });
-      migratedHashes.add(sha256(stripLineNumbers(read.body)));
+      const h = sha256(stripLineNumbers(read.body));
+      migratedHashes.add(h);
+      if (f.filename === "index.md") migratedCoverHash = h;
     }
 
     const srcAaFolder = fixture.folders.find((f) => f.id === "wf-aa1001")!;
+    expect(migratedCoverHash).toBe(sha256(srcAaFolder.body));
     expect(migratedHashes.has(sha256(srcAaFolder.body))).toBe(true);
     for (const doc of fixture.docs.filter((d) => d.folder_id === "wf-aa1001")) {
       expect(migratedHashes.has(sha256(doc.body)), `content mismatch for ${doc.title}`).toBe(true);
@@ -188,7 +194,17 @@ describe("08. Docstore -> Folio Full-Fidelity Migration E2E (Docker)", () => {
       expect(res.hits.length, `expected search hit for migrated keyword ${kw}`).toBeGreaterThan(0);
     }
 
-    // 3) Continuing append-only ledgers on migrated wf-aa1001 MUST continue from max existing (#7 -> #8, #3 -> #4)
+    // 3) Continuing append-only ledgers on migrated wf-aa1001:
+    //    - Referencing a missing sparse entry (#2 when only #1 and #7 exist) MUST fail with SUPERSEDES_NOT_FOUND
+    const missingSup = await personalClient.callErr("folio_add_golden_order", {
+      case_id: "wf-aa1001",
+      title: "引用空洞编号",
+      quote: "只存在 #1 和 #7，引用 #2 必须报错",
+      supersedes: [2],
+    });
+    expect(missingSup.code).toBe("SUPERSEDES_NOT_FOUND");
+
+    //    - Valid continuation MUST continue from max existing (#7 -> #8, #3 -> #4)
     const go8 = await personalClient.callOk<{ entry: number }>("folio_add_golden_order", {
       case_id: "wf-aa1001",
       title: "迁移后新增原则",

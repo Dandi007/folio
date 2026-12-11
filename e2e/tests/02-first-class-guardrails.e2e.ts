@@ -74,7 +74,7 @@ describe("02. First-Class Citizens & Input Guardrails (black-box E2E)", () => {
     const go2 = await client.callOk<{ entry: number; revision: number }>("folio_add_golden_order", {
       case_id: c.id,
       title: "补充原则",
-      quote: "纯 Docker 隔离且支持多租户",
+      quote: "纯 Docker 隔离且支持多租户\n支持多行引用原话",
       supersedes: [1],
     });
     expect(go2.entry).toBe(2);
@@ -171,7 +171,7 @@ describe("02. First-Class Citizens & Input Guardrails (black-box E2E)", () => {
       expect(err.code, `expected INVALID_INPUT for filename=${JSON.stringify(filename)}`).toBe("INVALID_INPUT");
     }
 
-    // Exceed 1 MiB (1,048,576 bytes)
+    // Exceed 1 MiB (1,048,576 bytes) on free doc, golden-order, and history ledgers
     const oversized = "x".repeat(1024 * 1024 + 1);
     const sizeErr = await client.callErr("folio_write_doc", {
       case_id: c.id,
@@ -179,5 +179,41 @@ describe("02. First-Class Citizens & Input Guardrails (black-box E2E)", () => {
       body: oversized,
     });
     expect(sizeErr.code).toBe("INVALID_INPUT");
+
+    const goBigErr = await client.callErr("folio_add_golden_order", {
+      case_id: c.id,
+      title: "超大底账",
+      quote: oversized,
+    });
+    expect(goBigErr.code).toBe("INVALID_INPUT");
+
+    const histBigErr = await client.callErr("folio_append_history", {
+      case_id: c.id,
+      title: "超大历史",
+      body: oversized,
+    });
+    expect(histBigErr.code).toBe("INVALID_INPUT");
+
+    // NUL byte in body MUST be rejected so stored text always round-trips losslessly
+    const nulErr = await client.callErr("folio_write_doc", {
+      case_id: c.id,
+      filename: "nul-body.md",
+      body: "a\u0000b",
+    });
+    expect(nulErr.code).toBe("INVALID_INPUT");
+
+    // Overlapping edit occurrences ("aaa" matching "aa" at offsets 0 and 1) MUST fail with EDIT_AMBIGUOUS
+    await client.callOk("folio_write_doc", {
+      case_id: c.id,
+      filename: "overlap.md",
+      body: "aaa",
+    });
+    const overlapErr = await client.callErr("folio_edit_doc", {
+      case_id: c.id,
+      filename: "overlap.md",
+      expected_revision: 1,
+      edits: [{ old: "aa", new: "X" }],
+    });
+    expect(overlapErr.code).toBe("EDIT_AMBIGUOUS");
   });
 });

@@ -279,17 +279,70 @@ describe("01. Case & File Lifecycle CRUD (black-box E2E)", () => {
     });
     expect(snapAfterDel.body).toContain("version-two-snapshot-token");
 
-    // Recreating same filename succeeds cleanly
-    const recreated = await client.callOk<{ revision: number }>("folio_write_doc", {
+    // Recreating same filename succeeds cleanly and refreshes created_by/created_at consistently with snapshot
+    let creatorClient = client;
+    let actor2Client: FolioTestClient | undefined;
+    if (getEnv().transport === "http" && getEnv().tokenAActor2) {
+      actor2Client = await FolioTestClient.connect({
+        transport: "http",
+        token: getEnv().tokenAActor2,
+        clientName: "e2e-01-actor2-recreate",
+      });
+      creatorClient = actor2Client;
+    }
+    try {
+      const recreated = await creatorClient.callOk<{ revision: number }>("folio_write_doc", {
+        case_id: c.id,
+        filename: "ephemeral.md",
+        body: "reborn-file",
+      });
+      expect(recreated.revision).toBeGreaterThanOrEqual(1);
+      const readReborn = await client.callOk<{
+        body: string;
+        revision: number;
+        created_by: string;
+        created_at: string;
+      }>("folio_read", {
+        case_id: c.id,
+        filename: "ephemeral.md",
+      });
+      const readRebornSnap = await client.callOk<{
+        body: string;
+        revision: number;
+        created_by: string;
+        created_at: string;
+      }>("folio_read", {
+        case_id: c.id,
+        filename: "ephemeral.md",
+        at_revision: recreated.revision,
+      });
+      expect(readReborn.body).toContain("reborn-file");
+      expect(readReborn.created_by).toBe(readRebornSnap.created_by);
+      expect(readReborn.created_at).toBe(readRebornSnap.created_at);
+    } finally {
+      await actor2Client?.close();
+    }
+
+    // Single super-long line (> 32 KiB) MUST still honor default 32 KiB byte limit
+    const singleLongLine = "L".repeat(40_000);
+    await client.callOk("folio_write_doc", {
       case_id: c.id,
-      filename: "ephemeral.md",
-      body: "reborn-file",
+      filename: "long-line.md",
+      body: singleLongLine,
     });
-    expect(recreated.revision).toBeGreaterThanOrEqual(1);
-    const readReborn = await client.callOk<{ body: string }>("folio_read", {
+    const longRead = await client.callOk<{ body: string; has_more: boolean }>("folio_read", {
       case_id: c.id,
-      filename: "ephemeral.md",
+      filename: "long-line.md",
     });
-    expect(readReborn.body).toContain("reborn-file");
+    expect(Buffer.byteLength(longRead.body, "utf8")).toBeLessThanOrEqual(32_768);
+    expect(longRead.has_more).toBe(true);
+
+    // Strict schema type check: string "false" for boolean `archived` MUST be rejected, never coerced to true
+    const badBool = await client.callErr("folio_update_case", {
+      case_id: c.id,
+      expected_revision: 1,
+      archived: "false" as unknown as boolean,
+    });
+    expect(badBool.code).toBe("INVALID_INPUT");
   });
 });

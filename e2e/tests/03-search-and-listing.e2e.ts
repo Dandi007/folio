@@ -76,8 +76,9 @@ describe("03. Listing, Archiving, Pagination & Multilingual Search (black-box E2
     expect(archivedItem.archived).toBe(true);
     expect(archivedItem.updated_at > archivedBefore.updated_at).toBe(true);
 
-    // Cursor pagination with limit=2 across 5 total items: no duplicates, no drops
+    // Cursor pagination with limit=2 across 5 total items: exact page sizes [2, 2, 1], no duplicates, no drops
     const seen = new Set<string>();
+    const pageSizes: number[] = [];
     let cursor: string | undefined = undefined;
     for (let page = 0; page < 5; page++) {
       const res: {
@@ -89,6 +90,7 @@ describe("03. Listing, Archiving, Pagination & Multilingual Search (black-box E2
         limit: 2,
         ...(cursor ? { cursor } : {}),
       });
+      pageSizes.push(res.cases.length);
       for (const item of res.cases) {
         expect(seen.has(item.id)).toBe(false);
         seen.add(item.id);
@@ -96,10 +98,13 @@ describe("03. Listing, Archiving, Pagination & Multilingual Search (black-box E2
       if (!res.next_cursor) break;
       cursor = res.next_cursor;
     }
+    expect(pageSizes).toEqual([2, 2, 1]);
     expect(seen.size).toBe(5);
 
-    // updated_since filter: touch Case #1 now and query with timestamp just before the touch
-    const sinceIso = new Date().toISOString();
+    // updated_since filter: touch Case #1 now and query with both UTC Z and +08:00 offset representations
+    const sinceDate = new Date();
+    const sinceIso = sinceDate.toISOString();
+    const plus8 = new Date(sinceDate.getTime() + 8 * 3600 * 1000).toISOString().replace("Z", "+08:00");
     await sleep(30);
     await client.callOk("folio_write_doc", {
       case_id: createdIds[0],
@@ -112,6 +117,12 @@ describe("03. Listing, Archiving, Pagination & Multilingual Search (black-box E2
       updated_since: sinceIso,
     });
     expect(recentList.cases.map((c) => c.id)).toEqual([createdIds[0]]);
+
+    const recentListOffset = await client.callOk<{ cases: Array<{ id: string }> }>("folio_list", {
+      tag: batchTag,
+      updated_since: plus8,
+    });
+    expect(recentListOffset.cases.map((c) => c.id)).toEqual([createdIds[0]]);
   });
 
   it("searches Chinese (>=3 chars and 1-2 char short terms), English, and FTS special chars across all 4 file kinds with exact 1-based line numbers", async () => {
@@ -206,5 +217,13 @@ describe("03. Listing, Archiving, Pagination & Multilingual Search (black-box E2
       include_archived: true,
     });
     expect(archivedIncluded.hits.some((h) => h.case_id === c.id)).toBe(true);
+
+    // Explicit include_archived: false with case_id MUST still exclude the archived Case
+    const archivedExplicitFalse = await client.callOk<{ hits: Array<{ case_id: string }> }>("folio_search", {
+      q: "凤凰架构",
+      case_id: c.id,
+      include_archived: false,
+    });
+    expect(archivedExplicitFalse.hits).toHaveLength(0);
   });
 });

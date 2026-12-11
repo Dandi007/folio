@@ -24,6 +24,8 @@ interface OracleCase {
   files: Map<string, OracleFile>;
   goNextEntry: number;
   histNextEntry: number;
+  goEntries: Array<{ entry: number; title: string; quote: string }>;
+  histEntries: Array<{ entry: number; title: string }>;
 }
 
 interface RealSut {
@@ -266,6 +268,7 @@ class AddGoldenOrderCmd implements fc.AsyncCommand<OracleCase, RealSut> {
       ...(canSupersede ? { supersedes: [m.goNextEntry - 1] } : {}),
     });
     expect(res.entry).toBe(m.goNextEntry);
+    m.goEntries.push({ entry: res.entry, title: this.title, quote: this.quote });
     m.goNextEntry += 1;
     const goFile = m.files.get("golden-order.md")!;
     goFile.revision = res.revision;
@@ -293,6 +296,7 @@ class AppendHistoryCmd implements fc.AsyncCommand<OracleCase, RealSut> {
       body: this.body,
     });
     expect(res.entry).toBe(m.histNextEntry);
+    m.histEntries.push({ entry: res.entry, title: this.title });
     m.histNextEntry += 1;
     const hFile = m.files.get("history.md")!;
     hFile.revision = res.revision;
@@ -355,6 +359,34 @@ class VerifyStateInvariantCmd implements fc.AsyncCommand<OracleCase, RealSut> {
         expect(stripLineNumbers(snapRead.body)).toBe(firstSnap[1]);
       }
     }
+
+    // 4) Verify persisted ledger bodies actually contain every appended entry number and title
+    if (m.goEntries.length > 0) {
+      const goRead = await r.client.callOk<{ revision: number; body: string }>("folio_read", {
+        case_id: r.caseId,
+        filename: "golden-order.md",
+        start_line: 1,
+        end_line: 1000,
+      });
+      expect(goRead.revision).toBe(m.files.get("golden-order.md")!.revision);
+      for (const e of m.goEntries) {
+        expect(goRead.body).toContain(`#${e.entry}`);
+        expect(goRead.body).toContain(e.title);
+      }
+    }
+    if (m.histEntries.length > 0) {
+      const histRead = await r.client.callOk<{ revision: number; body: string }>("folio_read", {
+        case_id: r.caseId,
+        filename: "history.md",
+        start_line: 1,
+        end_line: 1000,
+      });
+      expect(histRead.revision).toBe(m.files.get("history.md")!.revision);
+      for (const e of m.histEntries) {
+        expect(histRead.body).toContain(`#${e.entry}`);
+        expect(histRead.body).toContain(e.title);
+      }
+    }
   }
 
   toString(): string {
@@ -406,7 +438,7 @@ describe("09. Black-Box Stateful Model-Based Testing (fast-check vs Live Server)
           .map(([t, b]) => new AppendHistoryCmd(`Step-${t}`, b)),
         fc.constant(new VerifyStateInvariantCmd()),
       ],
-      { maxCommands: 30 },
+      { maxCommands: 50 },
     );
 
     await fc.assert(
@@ -434,6 +466,8 @@ describe("09. Black-Box Stateful Model-Based Testing (fast-check vs Live Server)
           ]),
           goNextEntry: 1,
           histNextEntry: 1,
+          goEntries: [],
+          histEntries: [],
         };
 
         await fc.asyncModelRun(

@@ -16,7 +16,7 @@ fi
 
 # Define targeted mutants: <name>|<relative_file>|<search_regex>|<replace_expr>|<e2e_target_tests>
 MUTANTS=(
-  "inv1-bypass-cas|server/src/service.ts|expected_revision !== existing\\.revision|false|tests/01-lifecycle-crud.e2e.ts"
+  "inv1-bypass-cas|server/src/service.ts|expected_revision !== existing\\.revision|expected_revision !== expected_revision|tests/01-lifecycle-crud.e2e.ts"
   "inv3-allow-ledger-overwrite|server/src/service.ts|APPEND_ONLY_FILES\\.has\\(filename\\)|false|tests/02-first-class-guardrails.e2e.ts"
   "inv3-allow-index-delete|server/src/service.ts|filename === \"index\\.md\"|false|tests/02-first-class-guardrails.e2e.ts"
   "inv3-shift-index-8kib-threshold|server/src/validation.ts|bytes > INDEX_WARN_BYTES|bytes >= INDEX_WARN_BYTES|tests/02-first-class-guardrails.e2e.ts"
@@ -25,9 +25,29 @@ MUTANTS=(
   "tenant-drop-fts-filter|server/src/store/sqlite.ts|AND f\\.tenant = \\?|AND (f.tenant = ? OR 1 = 1)|tests/05-multitenant-auth.e2e.ts"
 )
 
+# Step 0: Require unmutated baseline to build, start, and pass all targeted E2E suites first.
+# This prevents infra/Docker failures from falsely killing mutants.
+BASELINE_TESTS="tests/01-lifecycle-crud.e2e.ts tests/02-first-class-guardrails.e2e.ts tests/03-search-and-listing.e2e.ts tests/05-multitenant-auth.e2e.ts"
+BASELINE_JSON="${TMP_BASE}/baseline.vitest.json"
+echo "[mutation] Running unmutated baseline verification first..."
+if ! E2E_ONLY_TESTS="${BASELINE_TESTS}" E2E_VITEST_JSON_OUT="${BASELINE_JSON}" bash "${REPO_ROOT}/e2e/run-e2e.sh" core >/dev/null 2>&1; then
+  echo "[mutation] BASELINE FAILED — refusing to run mutation check on broken baseline or Docker env." >&2
+  exit 1
+fi
+node -e '
+  const fs = require("node:fs");
+  const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  if (!r.success || !(r.numPassedTests > 0) || r.numFailedTests !== 0) {
+    console.error("[mutation] Invalid baseline vitest report:", r);
+    process.exit(1);
+  }
+  console.log(`[mutation] Baseline verified: ${r.numPassedTests}/${r.numTotalTests} tests passed.`);
+' "${BASELINE_JSON}"
+
 KILLED=0
 SURVIVED=0
 UNAPPLIED=0
+INFRA_ERRORS=0
 
 for spec in "${MUTANTS[@]}"; do
   IFS='|' read -r name rel_file search_re replace_str test_file <<< "${spec}"
@@ -59,18 +79,31 @@ for spec in "${MUTANTS[@]}"; do
     continue
   fi
 
+  MUTANT_JSON="${TMP_BASE}/${name}.vitest.json"
   echo "[mutation] Testing mutant '${name}' against ${test_file}..."
-  if E2E_ONLY_TESTS="${test_file}" bash "${work}/e2e/run-e2e.sh" core >/dev/null 2>&1; then
+  if E2E_ONLY_TESTS="${test_file}" E2E_VITEST_JSON_OUT="${MUTANT_JSON}" bash "${work}/e2e/run-e2e.sh" core >/dev/null 2>&1; then
     echo "[mutation] SURVIVED ❌ ${name} — E2E FAILED TO CATCH THIS MUTANT!"
     SURVIVED=$((SURVIVED + 1))
   else
-    echo "[mutation] KILLED ✅ ${name}"
-    KILLED=$((KILLED + 1))
+    # Verify structured Vitest report actually executed tests and failed on assertion(s)
+    # rather than failing during docker build / compose startup.
+    if [[ -s "${MUTANT_JSON}" ]] && node -e '
+      const fs = require("node:fs");
+      const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      if (r.numTotalTests > 0 && r.numFailedTests > 0) process.exit(0);
+      process.exit(1);
+    ' "${MUTANT_JSON}" 2>/dev/null; then
+      echo "[mutation] KILLED ✅ ${name}"
+      KILLED=$((KILLED + 1))
+    else
+      echo "[mutation] INFRA_ERROR ⚠️  ${name} — exited non-zero without structured Vitest assertion failure!"
+      INFRA_ERRORS=$((INFRA_ERRORS + 1))
+    fi
   fi
 done
 
 echo ""
-echo "[mutation] Summary: killed=${KILLED} survived=${SURVIVED} unapplied=${UNAPPLIED} total=${#MUTANTS[@]}"
-if [[ "${SURVIVED}" -gt 0 || "${UNAPPLIED}" -gt 0 ]]; then
+echo "[mutation] Summary: killed=${KILLED} survived=${SURVIVED} unapplied=${UNAPPLIED} infra_errors=${INFRA_ERRORS} total=${#MUTANTS[@]}"
+if [[ "${SURVIVED}" -gt 0 || "${UNAPPLIED}" -gt 0 || "${INFRA_ERRORS}" -gt 0 ]]; then
   exit 1
 fi
