@@ -141,6 +141,19 @@ run_core_http() {
 
   assert_no_plaintext_tokens "${proj}" "${tok_a_write}" "${tok_a_read}" "${tok_a_actor2}" "${tok_b_write}" "${tok_exp}" "${tok_rev}"
 
+  local test_files=(
+    tests/01-lifecycle-crud.e2e.ts
+    tests/02-first-class-guardrails.e2e.ts
+    tests/03-search-and-listing.e2e.ts
+    tests/04-concurrency-cas.e2e.ts
+    tests/05-multitenant-auth.e2e.ts
+    tests/06-protocol-robustness.e2e.ts
+    tests/09-stateful-pbt.e2e.ts
+  )
+  if [[ -n "${E2E_ONLY_TESTS:-}" ]]; then
+    read -r -a test_files <<< "${E2E_ONLY_TESTS}"
+  fi
+
   FOLIO_TRANSPORT="http" \
   FOLIO_TOKEN_A_WRITE="${tok_a_write}" \
   FOLIO_TOKEN_A_READ="${tok_a_read}" \
@@ -149,13 +162,7 @@ run_core_http() {
   FOLIO_TOKEN_EXPIRED="${tok_exp}" \
   FOLIO_TOKEN_REVOKED="${tok_rev}" \
   dc "${proj}" --profile runner run --rm e2e-runner \
-    npx vitest run \
-      tests/01-lifecycle-crud.e2e.ts \
-      tests/02-first-class-guardrails.e2e.ts \
-      tests/03-search-and-listing.e2e.ts \
-      tests/04-concurrency-cas.e2e.ts \
-      tests/05-multitenant-auth.e2e.ts \
-      tests/06-protocol-robustness.e2e.ts
+    npx vitest run "${test_files[@]}"
 }
 
 run_restart() {
@@ -256,7 +263,8 @@ run_stdio() {
       tests/02-first-class-guardrails.e2e.ts \
       tests/03-search-and-listing.e2e.ts \
       tests/04-concurrency-cas.e2e.ts \
-      tests/06-protocol-robustness.e2e.ts
+      tests/06-protocol-robustness.e2e.ts \
+      tests/09-stateful-pbt.e2e.ts
 }
 
 case "${MODE}" in

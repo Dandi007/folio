@@ -20,13 +20,17 @@
 | `06-protocol-robustness.e2e.ts` | `/healthz`、畸形 JSON / 错参容错不崩服；Agent A → `ckpt` → 冷启动 Agent B 端到端交接闭环 |
 | `07-restart-persistence.e2e.ts` | 真实 `docker compose restart folio-server` 重启后数据、快照、中文检索、吊销 Token 与 `#3` 账本续号验证 |
 | `08-docstore-migration.e2e.ts` | 基于 [docstore-export.sample.json](./fixtures/docstore-export.sample.json) 验证多租户迁移、`wf-*` ID 保留、四态 `status` 映射（`archived+completed -> true`，`active+paused -> false`）、嵌套 `/` 路径扁平化与重名消歧、>8 KiB 大 Index、历史 timestamps 保真、SHA-256 守恒、中文检索、账本 `#8/#4` 续号与二次运行幂等 |
+| `09-stateful-pbt.e2e.ts` | 黑盒状态机模型对照测试（`fast-check` Commands）：纯内存 Reference Oracle 对抗真实容器，随机交错执行创建/改元数据/写/改/删/归档/追加账本/历史快照校验，失败自动 shrink 最小复现序列 |
+| `run-mutation-check.sh` | 定点变异校验（`spec/testing.md §4.3`）：对 CAS、一等公民保护、`8192` 阈值、显式归档、只读拦截、FTS 租户过滤注入 7 个定点故障，要求 Tier 1 E2E 100% 击杀 |
 
 ## 运行方式
 
 ```bash
-make e2e              # 跑完整 4 阶段（HTTP 核心 + 容器重启 + docstore 迁移 + stdio 等价）
-make e2e-core         # 仅 HTTP 核心 01-06
+make e2e              # 跑完整 4 阶段（HTTP 核心 + 状态机 PBT + 容器重启 + docstore 迁移 + stdio 等价）
+make e2e-core         # 仅 HTTP 核心 01-06 + 09 状态机 PBT
+make e2e-pbt          # 仅跑黑盒状态机模型对照测试（09）
 make e2e-restart      # 仅容器重启持久化 07
 make e2e-migrate      # 仅 docstore 迁移 08
 make e2e-stdio        # 仅单机 stdio 模式等价验收
+make e2e-mutation     # 定点变异校验（验证 Tier 1 E2E 击杀 100% 写门与安全变异体）
 ```
