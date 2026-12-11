@@ -94,3 +94,5 @@ Business errors return standard MCP tool errors (`isError: true`) with a structu
 ### 4.2 Optional Extension Check (1 item, when Multi-Tenant & Auth Profile is enabled)
 
 7. **Tenant & Read-Only Isolation**: Cross-tenant data is invisible and unwritable; read-only credentials omit write tools from `tools/list` and return `FORBIDDEN` if a write tool is invoked directly.
+
+See **[spec/testing.en.md](./testing.en.md)** for the full pure-Docker black-box E2E architecture, stateful model-based verification, and tiered acceptance model.

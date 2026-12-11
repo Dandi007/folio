@@ -17,3 +17,4 @@ This directory records key design trade-offs behind Folio and why they were made
 | [0004](./0004-flat-case-and-llm-ergonomic-edits.en.md) | Flat Single-Level Cases & LLM-Ergonomic File Read/Edit Interfaces | Accepted |
 | [0005](./0005-history-ledger-ckpt-and-drop-status-enum.en.md) | Add `History` Ledger, Define Core `ckpt` Skill, and Drop `status` Enum | Amended by 0006 |
 | [0006](./0006-simplify-v1-contract.en.md) | Simplify v1 Core Contract — Unify `index.md` File Model, Drop Redundant Constraints, and Decouple Multi-Tenant Extension | Accepted |
+| [0007](./0007-docker-blackbox-e2e-and-stateful-verification.en.md) | Adopt Pure-Docker Black-Box E2E, Stateful Model-Based Testing, and Tiered Verification as the Core Acceptance Moat | Accepted |
