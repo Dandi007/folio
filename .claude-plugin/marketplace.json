@@ -1,0 +1,19 @@
+{
+  "name": "folio",
+  "owner": {
+    "name": "Dandi007",
+    "url": "https://github.com/Dandi007"
+  },
+  "metadata": {
+    "description": "Folio Case workspace MCP server and ckpt handover skill."
+  },
+  "plugins": [
+    {
+      "name": "folio",
+      "description": "Folio MCP server and core ckpt / handover skill for multi-tenant Case workspaces.",
+      "category": "productivity",
+      "source": "./plugin",
+      "homepage": "https://github.com/Dandi007/folio"
+    }
+  ]
+}

@@ -1,6 +1,9 @@
 {
   "name": "folio",
-  "version": "0.1.0",
-  "description": "Lightweight runtime-agnostic Skill plugin for Folio (core ckpt / handover workflow and four daily habits).",
-  "skills": "./skills"
+  "version": "1.0.0",
+  "description": "Folio MCP server and core ckpt / handover skill for multi-tenant Case workspaces.",
+  "author": {
+    "name": "Dandi007"
+  },
+  "license": "MIT"
 }
