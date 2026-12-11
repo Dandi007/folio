@@ -4,10 +4,12 @@ set -euo pipefail
 # Executable byte-level verification gate for docstore -> Folio migration (spec/testing.md §3.3).
 # Compares a streaming NDJSON export against a migrated Folio SQLite database inside an air-gapped
 # container (--network=none) and exits non-zero on ANY discrepancy in:
-#   - Per-tenant Case counts and wf-* IDs
-#   - status -> archived mapping (completed/archived => 1, active/paused => 0)
-#   - Historical updated_at timestamp preservation
-#   - 100% SHA-256 content parity of every Case index.md cover AND every migrated doc body
+#   - Bidirectional per-tenant set equality and exact Case counts (no missing or extra tenants/Cases)
+#   - Orphan docs in source export (fails by default unless ALLOW_ORPHAN_DOCS=1 is explicitly set)
+#   - Exact status -> archived mapping (completed/archived => 1, active/paused => 0)
+#   - Exact historical UTC-normalized updated_at on every Case AND every migrated file
+#   - Exact bidirectional filename set equality per Case (no missing, swapped, or extra files)
+#   - Exact per-filename SHA-256 content parity for every index.md cover AND every migrated doc
 #
 # Usage:
 #   bash deploy/verify-migration.sh <export.ndjson> <folio.db> [folio-image]
@@ -15,6 +17,7 @@ set -euo pipefail
 EXPORT_FILE="${1:-}"
 DB_FILE="${2:-}"
 IMAGE="${3:-folio-server:latest}"
+ALLOW_ORPHAN_DOCS="${ALLOW_ORPHAN_DOCS:-0}"
 
 if [[ -z "${EXPORT_FILE}" || -z "${DB_FILE}" ]]; then
   echo "Usage: bash deploy/verify-migration.sh <export.ndjson> <folio.db> [folio-image]" >&2
@@ -29,6 +32,7 @@ DB_BASE="$(basename "${DB_ABS}")"
 # Mount DB_DIR without :ro so SQLite WAL readers can map -shm while opening the DB strictly readOnly: true
 docker run --rm --network=none \
   --user "$(id -u):$(id -g)" \
+  -e ALLOW_ORPHAN_DOCS="${ALLOW_ORPHAN_DOCS}" \
   -v "${EXPORT_ABS}:/verify/export.ndjson:ro" \
   -v "${DB_DIR}:/verify/dbdir" \
   "${IMAGE}" \
@@ -38,17 +42,77 @@ docker run --rm --network=none \
     const crypto = require("node:crypto");
     const { DatabaseSync } = require("node:sqlite");
 
+    const INDEX_FILENAME = "index.md";
+    const GOLDEN_ORDER_FILENAME = "golden-order.md";
+    const HISTORY_FILENAME = "history.md";
+
     const sha256 = (s) => crypto.createHash("sha256").update(s || "", "utf8").digest("hex");
+    const utf8Bytes = (s) => Buffer.byteLength(s, "utf8");
+
+    function normalizeIso(raw, fallback = "1970-01-01T00:00:00.000Z") {
+      if (!raw || typeof raw !== "string") return fallback;
+      const ms = Date.parse(raw);
+      if (Number.isNaN(ms)) return raw;
+      return new Date(ms).toISOString();
+    }
+
+    function isCleanFlatDocTitle(title) {
+      return (
+        title.length > 0 &&
+        title.length <= 255 &&
+        utf8Bytes(title) <= 255 &&
+        title !== "." &&
+        title !== ".." &&
+        !title.includes("/") &&
+        !title.includes("\\") &&
+        !/[\x00-\x1f\x7f]/.test(title) &&
+        title !== INDEX_FILENAME
+      );
+    }
+
+    function sanitizeFlatSegment(raw) {
+      return raw
+        .replaceAll("/", "__")
+        .replaceAll("\\", "_")
+        .replace(/[\x00-\x1f\x7f]/g, "_");
+    }
+
+    function trimToMaxUtf8Bytes(s, maxBytes) {
+      if (utf8Bytes(s) <= maxBytes) return s;
+      const buf = Buffer.from(s, "utf8");
+      let end = maxBytes;
+      while (end > 0 && (buf[end] & 0xc0) === 0x80) end -= 1;
+      return buf.subarray(0, end).toString("utf8");
+    }
+
+    function disambiguateFilename(base, used) {
+      const safeBase = trimToMaxUtf8Bytes(base, 255);
+      if (!used.has(safeBase) && safeBase !== "." && safeBase !== ".." && safeBase.length > 0) {
+        return safeBase;
+      }
+      const dotIdx = safeBase.lastIndexOf(".");
+      const hasExt = dotIdx > 0 && dotIdx < safeBase.length - 1;
+      const stem = hasExt ? safeBase.slice(0, dotIdx) : safeBase;
+      const ext = hasExt ? safeBase.slice(dotIdx) : "";
+      for (let n = 2; n < 10_000; n++) {
+        const suffix = `__dup${n}${ext}`;
+        const maxStemBytes = Math.max(1, 255 - utf8Bytes(suffix));
+        const candidate = `${trimToMaxUtf8Bytes(stem, maxStemBytes)}${suffix}`;
+        if (!used.has(candidate)) return candidate;
+      }
+      throw new Error(`Could not disambiguate filename ${base}`);
+    }
 
     (async () => {
+      const allowOrphans = process.env.ALLOW_ORPHAN_DOCS === "1";
       const dbPath = `/verify/dbdir/${process.argv[1]}`;
       const db = new DatabaseSync(dbPath, { readOnly: true });
 
-      // Pass 1: Read expected folders and per-case doc hash multisets from NDJSON
-      const expectedFolders = new Map(); // tenant\0id -> { tenant, id, archived, updated_at, coverHash }
-      const expectedDocHashes = new Map(); // tenant\0id -> Map<sha256, count>
-      const expectedTenantCases = new Map(); // tenant -> count
-      let totalExportDocs = 0;
+      // Pass 1: Collect folders & pre-reserve clean flat filenames (exact mirror of migrateDocstoreNdjsonFile)
+      const expectedFolders = new Map(); // tenant\0id -> { tenant, id, archived, created_at, updated_at, files: Map<filename, { hash, updated_at }> }
+      const reservedFlatByCase = new Map();
+      const writtenByCase = new Map();
+      const expectedTenantCases = new Map();
 
       const rl1 = readline.createInterface({ input: fs.createReadStream("/verify/export.ndjson", "utf8"), crlfDelay: Infinity });
       for await (const line of rl1) {
@@ -58,14 +122,31 @@ docker run --rm --network=none \
         if (rec.kind === "folder") {
           const key = `${tenant}\0${rec.id}`;
           if (!expectedFolders.has(key)) {
+            const createdAt = normalizeIso(rec.created_at);
+            const updatedAt = normalizeIso(rec.updated_at, createdAt);
+            const filesMap = new Map([
+              [INDEX_FILENAME, { hash: sha256(rec.body || ""), updated_at: updatedAt }],
+              [GOLDEN_ORDER_FILENAME, { hash: sha256(""), updated_at: updatedAt }],
+              [HISTORY_FILENAME, { hash: sha256(""), updated_at: updatedAt }],
+            ]);
             expectedFolders.set(key, {
               tenant,
               id: rec.id,
               archived: rec.status === "archived" || rec.status === "completed" ? 1 : 0,
-              updated_at: rec.updated_at,
-              coverHash: sha256(rec.body || ""),
+              created_at: createdAt,
+              updated_at: updatedAt,
+              files: filesMap,
             });
+            if (!reservedFlatByCase.has(key)) reservedFlatByCase.set(key, new Set([INDEX_FILENAME]));
+            writtenByCase.set(key, new Set([INDEX_FILENAME]));
             expectedTenantCases.set(tenant, (expectedTenantCases.get(tenant) || 0) + 1);
+          }
+        } else if (rec.kind === "doc") {
+          const key = `${tenant}\0${rec.folder_id}`;
+          if (isCleanFlatDocTitle(String(rec.title || ""))) {
+            let s = reservedFlatByCase.get(key);
+            if (!s) { s = new Set([INDEX_FILENAME]); reservedFlatByCase.set(key, s); }
+            s.add(rec.title);
           }
         }
       }
@@ -75,6 +156,9 @@ docker run --rm --network=none \
         process.exit(1);
       }
 
+      // Pass 2: Resolve exact target filename, SHA-256, and updated_at for every doc
+      let totalExportDocs = 0;
+      const orphanDocs = [];
       const rl2 = readline.createInterface({ input: fs.createReadStream("/verify/export.ndjson", "utf8"), crlfDelay: Infinity });
       for await (const line of rl2) {
         if (!line.trim()) continue;
@@ -82,36 +166,64 @@ docker run --rm --network=none \
         if (rec.kind !== "doc") continue;
         const tenant = String(rec.tenant || "personal");
         const key = `${tenant}\0${rec.folder_id}`;
-        if (!expectedFolders.has(key)) continue; // orphan doc without parent folder
+        const folder = expectedFolders.get(key);
+        if (!folder) {
+          orphanDocs.push(`${tenant}/${rec.folder_id}/${rec.title}`);
+          continue;
+        }
         totalExportDocs++;
-        const h = sha256(rec.body || "");
-        let m = expectedDocHashes.get(key);
-        if (!m) { m = new Map(); expectedDocHashes.set(key, m); }
-        m.set(h, (m.get(h) || 0) + 1);
+        const reserved = reservedFlatByCase.get(key);
+        const written = writtenByCase.get(key);
+        const rawTitle = String(rec.title || "");
+        let filename;
+        if (isCleanFlatDocTitle(rawTitle) && !written.has(rawTitle)) {
+          filename = rawTitle;
+          written.add(filename);
+        } else {
+          const flattened = sanitizeFlatSegment(rawTitle || "unnamed.md");
+          filename = disambiguateFilename(flattened, reserved);
+          reserved.add(filename);
+          written.add(filename);
+        }
+        folder.files.set(filename, {
+          hash: sha256(rec.body || ""),
+          updated_at: normalizeIso(rec.updated_at, folder.updated_at),
+        });
       }
 
       const errors = [];
 
-      // Verify per-tenant Case counts
+      if (orphanDocs.length > 0 && !allowOrphans) {
+        errors.push(`found ${orphanDocs.length} orphan doc(s) without parent folder (set ALLOW_ORPHAN_DOCS=1 if expected from soft-deleted legacy folders): ${orphanDocs.slice(0, 5).join(", ")}`);
+      }
+
+      // Bidirectional tenant & per-tenant exact Case count verification
       const actualTenantRows = db.prepare("SELECT tenant, COUNT(*) AS n FROM cases GROUP BY tenant").all();
       const actualTenantCases = new Map(actualTenantRows.map((r) => [r.tenant, Number(r.n)]));
-      for (const [tenant, expCount] of expectedTenantCases.entries()) {
+      const allTenants = new Set([...expectedTenantCases.keys(), ...actualTenantCases.keys()]);
+      for (const tenant of allTenants) {
+        const expCount = expectedTenantCases.get(tenant) || 0;
         const actCount = actualTenantCases.get(tenant) || 0;
-        if (actCount < expCount) {
-          errors.push(`tenant=${tenant} case count mismatch: expected >= ${expCount}, actual ${actCount}`);
+        if (actCount !== expCount) {
+          errors.push(`tenant=${tenant} exact case count mismatch: expected ${expCount}, actual ${actCount}`);
         }
       }
 
-      // Verify every exported folder: case meta, archived, updated_at, cover index.md SHA-256, and every doc SHA-256
-      const getCaseStmt = db.prepare("SELECT archived, updated_at FROM cases WHERE tenant = ? AND id = ?");
-      const getFilesStmt = db.prepare("SELECT filename, body FROM files WHERE tenant = ? AND case_id = ? AND deleted = 0");
+      // Bidirectional Case ID set verification + per-file exact filename, SHA-256, and updated_at verification
+      const actualCaseRows = db.prepare("SELECT tenant, id, archived, updated_at FROM cases").all();
+      const actualCaseMap = new Map(actualCaseRows.map((r) => [`${r.tenant}\0${r.id}`, r]));
+      for (const key of actualCaseMap.keys()) {
+        if (!expectedFolders.has(key)) {
+          errors.push(`unexpected extra case in target DB: ${key.replace("\0", "/")}`);
+        }
+      }
 
+      const getFilesStmt = db.prepare("SELECT filename, body, updated_at FROM files WHERE tenant = ? AND case_id = ? AND deleted = 0");
       let casesVerified = 0;
-      let coversVerified = 0;
-      let docsVerified = 0;
+      let filesVerified = 0;
 
       for (const [key, exp] of expectedFolders.entries()) {
-        const row = getCaseStmt.get(exp.tenant, exp.id);
+        const row = actualCaseMap.get(key);
         if (!row) {
           errors.push(`missing case ${exp.tenant}/${exp.id}`);
           continue;
@@ -120,35 +232,33 @@ docker run --rm --network=none \
           errors.push(`archived mismatch on ${exp.tenant}/${exp.id}: expected ${exp.archived}, actual ${row.archived}`);
         }
         if (row.updated_at !== exp.updated_at) {
-          errors.push(`updated_at mismatch on ${exp.tenant}/${exp.id}: expected ${exp.updated_at}, actual ${row.updated_at}`);
+          errors.push(`case updated_at mismatch on ${exp.tenant}/${exp.id}: expected ${exp.updated_at}, actual ${row.updated_at}`);
         }
 
-        const files = getFilesStmt.all(exp.tenant, exp.id);
-        const indexFile = files.find((f) => f.filename === "index.md");
-        if (!indexFile) {
-          errors.push(`missing index.md on ${exp.tenant}/${exp.id}`);
-        } else if (sha256(indexFile.body) !== exp.coverHash) {
-          errors.push(`index.md SHA-256 mismatch on ${exp.tenant}/${exp.id}`);
-        } else {
-          coversVerified++;
+        const actualFiles = getFilesStmt.all(exp.tenant, exp.id);
+        const actualFileMap = new Map(actualFiles.map((f) => [f.filename, f]));
+
+        for (const actualName of actualFileMap.keys()) {
+          if (!exp.files.has(actualName)) {
+            errors.push(`unexpected extra file ${exp.tenant}/${exp.id}/${actualName}`);
+          }
         }
 
-        const expDocs = expectedDocHashes.get(key);
-        if (expDocs && expDocs.size > 0) {
-          const actualDocCounts = new Map();
-          for (const f of files) {
-            if (f.filename === "index.md") continue;
-            const h = sha256(f.body);
-            actualDocCounts.set(h, (actualDocCounts.get(h) || 0) + 1);
+        for (const [filename, expFile] of exp.files.entries()) {
+          const actFile = actualFileMap.get(filename);
+          if (!actFile) {
+            errors.push(`missing file ${exp.tenant}/${exp.id}/${filename}`);
+            continue;
           }
-          for (const [h, need] of expDocs.entries()) {
-            const have = actualDocCounts.get(h) || 0;
-            if (have < need) {
-              errors.push(`doc SHA-256 ${h.slice(0, 12)} missing in ${exp.tenant}/${exp.id}: expected ${need}, actual ${have}`);
-            } else {
-              docsVerified += need;
-            }
+          if (sha256(actFile.body) !== expFile.hash) {
+            errors.push(`SHA-256 mismatch on ${exp.tenant}/${exp.id}/${filename}`);
+            continue;
           }
+          if (actFile.updated_at !== expFile.updated_at) {
+            errors.push(`file updated_at mismatch on ${exp.tenant}/${exp.id}/${filename}: expected ${expFile.updated_at}, actual ${actFile.updated_at}`);
+            continue;
+          }
+          filesVerified++;
         }
         casesVerified++;
       }
@@ -157,12 +267,13 @@ docker run --rm --network=none \
 
       const summary = {
         ok: errors.length === 0,
-        tenants: Object.fromEntries(expectedTenantCases),
+        tenants_expected: Object.fromEntries(expectedTenantCases),
+        tenants_actual: Object.fromEntries(actualTenantCases),
         cases_expected: expectedFolders.size,
         cases_verified: casesVerified,
-        covers_sha256_verified: coversVerified,
-        docs_expected: totalExportDocs,
-        docs_sha256_verified: docsVerified,
+        docs_in_cases: totalExportDocs,
+        orphan_docs_count: orphanDocs.length,
+        files_verified: filesVerified,
         error_count: errors.length,
         sample_errors: errors.slice(0, 10),
       };

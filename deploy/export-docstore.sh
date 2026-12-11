@@ -30,8 +30,9 @@ DOCSTORE_MONGO_URI="${DOCSTORE_MONGO_URI:-mongodb://127.0.0.1:27017/${DOCSTORE_D
 ALLOW_EMPTY_EXPORT="${ALLOW_EMPTY_EXPORT:-0}"
 
 OUT_DIR="$(dirname "${OUT_FILE}")"
-mkdir -p "${OUT_DIR}"
-TMP_FILE="${OUT_FILE}.tmp.$$"
+mkdir -m 0700 -p "${OUT_DIR}"
+TMP_FILE="$(mktemp "${OUT_DIR}/.export.XXXXXX")"
+chmod 600 "${TMP_FILE}"
 cleanup() {
   rm -f "${TMP_FILE}"
 }
@@ -79,8 +80,6 @@ if [[ -n "${MONGO_CONTAINER:-}" ]]; then
 else
   mongosh --quiet "${DOCSTORE_MONGO_URI}" --eval "${JS_QUERY}" > "${TMP_FILE}"
 fi
-
-chmod 600 "${TMP_FILE}"
 
 ALLOW_EMPTY_EXPORT="${ALLOW_EMPTY_EXPORT}" node -e '
   const fs = require("node:fs");
