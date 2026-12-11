@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "folio": {
+      "type": "http",
+      "url": "${FOLIO_URL:-http://127.0.0.1:5630}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${FOLIO_TOKEN}"
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "folio",
+  "version": "1.0.0",
+  "description": "Folio MCP server and core ckpt / handover skill for multi-tenant Case workspaces.",
+  "author": {
+    "name": "Dandi007",
+    "url": "https://github.com/Dandi007"
+  },
+  "repository": "https://github.com/Dandi007/folio",
+  "license": "MIT",
+  "keywords": [
+    "folio",
+    "ckpt",
+    "handover",
+    "case"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Folio",
+    "shortDescription": "Case workspace MCP server and ckpt handover skill.",
+    "longDescription": "Multi-tenant Folio Case workspace MCP server and ckpt / handover skill.",
+    "developerName": "Dandi007",
+    "category": "Productivity",
+    "capabilities": [
+      "Skills"
+    ],
+    "defaultPrompt": [
+      "Use folio:ckpt to checkpoint and hand over this Case."
+    ]
+  },
+  "mcpServers": "./.mcp.json"
+}

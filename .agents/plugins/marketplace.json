@@ -1,0 +1,20 @@
+{
+  "name": "folio",
+  "interface": {
+    "displayName": "Folio"
+  },
+  "plugins": [
+    {
+      "name": "folio",
+      "source": {
+        "source": "local",
+        "path": "./plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
