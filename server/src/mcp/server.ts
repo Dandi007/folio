@@ -239,7 +239,7 @@ function validateArgsAgainstSchema(toolName: string, rawArgs: unknown): Record<s
 
   const props = schema.properties ?? {};
   for (const [key, val] of Object.entries(args)) {
-    if (!(key in props)) {
+    if (!Object.hasOwn(props, key)) {
       throw new FolioError("INVALID_INPUT", `Unknown argument '${key}' for tool '${toolName}'`);
     }
     if (val === undefined) continue;

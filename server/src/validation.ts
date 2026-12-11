@@ -300,9 +300,9 @@ export function renderGoldenOrderEntry(
   if (params.source && params.source.trim().length > 0) {
     lines.push(`- 来源：${params.source.trim()}`);
   }
-  // Indent multi-line quote continuation lines so quoted text can never begin at column 0
-  // and spoof a `### YYYY-MM-DD · #N` ledger heading.
-  const indentedQuote = params.quote.trim().replace(/\r?\n/g, "\n  ");
+  // Indent continuation lines across ALL Unicode line terminators (CRLF, LF, bare CR, U+2028, U+2029)
+  // so quoted text can never begin at column 0 and spoof a `### YYYY-MM-DD · #N` ledger heading.
+  const indentedQuote = params.quote.trim().replace(/\r\n|[\r\n\u2028\u2029]/g, "\n  ");
   lines.push(`- 原话：「${indentedQuote}」`);
   if (params.supersedes && params.supersedes.length > 0) {
     lines.push(`- 取代：${params.supersedes.map((n) => `#${n}`).join(", ")}`);
@@ -311,7 +311,7 @@ export function renderGoldenOrderEntry(
     for (const pt of params.points) {
       const trimmed = pt.trim();
       if (trimmed.length > 0) {
-        lines.push(`- ${trimmed.replace(/\r?\n/g, "\n  ")}`);
+        lines.push(`- ${trimmed.replace(/\r\n|[\r\n\u2028\u2029]/g, "\n  ")}`);
       }
     }
   }
