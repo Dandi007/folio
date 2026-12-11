@@ -48,16 +48,24 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T folio node 
 SQLite 运行在 `WAL` + `synchronous=FULL` 模式。热备请使用 SQLite 在线 `VACUUM INTO`（勿直接 `cp` 正在写入的 `.db` 遗漏 `-wal`）；目标文件名带精确到毫秒的 UTC 时间戳，同一天可安全执行多次：
 
 ```bash
-# 在线热备（原子一致性快照，每次生成唯一文件名）
+# 在线热备（原子一致性快照，生成唯一文件名后移至仓库外私有备份目录）
+FOLIO_BACKUP_DIR="${HOME}/.local/share/folio-migration"
+mkdir -m 0700 -p "${FOLIO_BACKUP_DIR}" && chmod 0700 "${FOLIO_BACKUP_DIR}"
+set -a && source deploy/.env && set +a
+DATA_HOST_DIR="${FOLIO_DATA_DIR:-./data}"
+[[ "${DATA_HOST_DIR}" = /* ]] || DATA_HOST_DIR="deploy/${DATA_HOST_DIR#./}"
+
+BACKUP_NAME="folio-backup-$(date -u +%Y-%m-%dT%H-%M-%S-%3NZ).db"
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T folio node -e '
   const { DatabaseSync } = require("node:sqlite");
   const db = new DatabaseSync("/data/folio.db");
-  const ts = new Date().toISOString().replace(/[:.]/g, "-");
-  const out = `/data/folio-backup-${ts}.db`;
+  const out = `/data/${process.argv[1]}`;
   db.exec(`VACUUM INTO '\''${out}'\''`);
   db.close();
-  console.log("Backup written:", out);
-'
+' "${BACKUP_NAME}"
+mv -f "${DATA_HOST_DIR}/${BACKUP_NAME}" "${FOLIO_BACKUP_DIR}/${BACKUP_NAME}"
+chmod 0600 "${FOLIO_BACKUP_DIR}/${BACKUP_NAME}"
+echo "Hot backup saved outside repo: ${FOLIO_BACKUP_DIR}/${BACKUP_NAME}"
 
 # 如需重建外部内容 FTS5 全文索引
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T folio node dist/cli.js rebuild-index --db /data/folio.db --json
@@ -108,28 +116,32 @@ rm -rf "${TMP_HOLD}"
 > 流式 NDJSON 导入在单一 SQLite 事务内原子提交（中途失败自动整体回滚）。生产切流仍建议在 `${DATA_HOST_DIR}` 同文件系统内先构建并校验新库，通过后再原子替换 `folio.db`。
 
 ```bash
-# 1) 加载配置并计算与 Compose 完全一致的宿主机数据目录
-set -a && source deploy/.env && set +a
-DATA_HOST_DIR="${FOLIO_DATA_DIR:-./data}"
-[[ "${DATA_HOST_DIR}" = /* ]] || DATA_HOST_DIR="deploy/${DATA_HOST_DIR#./}"
-mkdir -m 0700 -p "${DATA_HOST_DIR}"
+(
+  set -euo pipefail
+  FOLIO_BACKUP_DIR="${HOME}/.local/share/folio-migration"
 
-# 2) 暂停旧 docstore WF 写入后执行一次第 1 步导出拿到最终快照，并在 DATA_HOST_DIR 同文件系统内导入全新暂存库
-rm -f "${DATA_HOST_DIR}/folio-cutover.db" "${DATA_HOST_DIR}/folio-cutover.db-wal" "${DATA_HOST_DIR}/folio-cutover.db-shm"
-docker run --rm --network=none --user "$(id -u):$(id -g)" \
-  -v "$(realpath "${DATA_HOST_DIR}"):/work" \
-  -v "${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson:/work/export.ndjson:ro" \
-  folio-server:latest \
-  node dist/cli.js migrate-docstore --db /work/folio-cutover.db --input /work/export.ndjson --json > "${FOLIO_BACKUP_DIR}/cutover-report.json"
+  # 1) 加载配置并计算与 Compose 完全一致的宿主机数据目录
+  set -a && source deploy/.env && set +a
+  DATA_HOST_DIR="${FOLIO_DATA_DIR:-./data}"
+  [[ "${DATA_HOST_DIR}" = /* ]] || DATA_HOST_DIR="deploy/${DATA_HOST_DIR#./}"
+  mkdir -m 0700 -p "${DATA_HOST_DIR}"
 
-# 3) 跑字节级切流门禁确认 error_count: 0
-bash deploy/verify-migration.sh "${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson" "${DATA_HOST_DIR}/folio-cutover.db" folio-server:latest
+  # 2) 暂停旧 docstore WF 写入后执行一次第 1 步导出拿到最终快照，并在 DATA_HOST_DIR 同文件系统内导入全新暂存库
+  rm -f "${DATA_HOST_DIR}/folio-cutover.db" "${DATA_HOST_DIR}/folio-cutover.db-wal" "${DATA_HOST_DIR}/folio-cutover.db-shm"
+  docker run --rm --network=none --user "$(id -u):$(id -g)" \
+    -v "$(realpath "${DATA_HOST_DIR}"):/work" \
+    -v "${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson:/work/export.ndjson:ro" \
+    folio-server:latest \
+    node dist/cli.js migrate-docstore --db /work/folio-cutover.db --input /work/export.ndjson --json > "${FOLIO_BACKUP_DIR}/cutover-report.json"
 
-# 4) 如生产容器已在运行，先做在线热备再停服，同文件系统原子替换 folio.db 后拉起
-docker compose --env-file deploy/.env -f deploy/compose.yaml stop folio
-rm -f "${DATA_HOST_DIR}/folio.db-wal" "${DATA_HOST_DIR}/folio.db-shm"
-mv -f "${DATA_HOST_DIR}/folio-cutover.db" "${DATA_HOST_DIR}/folio.db"
-docker compose --env-file deploy/.env -f deploy/compose.yaml up -d folio
+  # 3) 仅在字节级切流门禁确认 error_count: 0 后，才执行停服、原子替换 folio.db 与拉起（校验失败绝不替换生产库）
+  bash deploy/verify-migration.sh "${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson" "${DATA_HOST_DIR}/folio-cutover.db" folio-server:latest && {
+    docker compose --env-file deploy/.env -f deploy/compose.yaml stop folio
+    rm -f "${DATA_HOST_DIR}/folio.db-wal" "${DATA_HOST_DIR}/folio.db-shm"
+    mv -f "${DATA_HOST_DIR}/folio-cutover.db" "${DATA_HOST_DIR}/folio.db"
+    docker compose --env-file deploy/.env -f deploy/compose.yaml up -d folio
+  }
+)
 ```
 
 5. 签发个人 / Raft 各席 Token，切换客户端（T3 Code / Claude Code / Codex / Raft）MCP 配置指向 Folio `/mcp` 并安装 `plugin/skills/ckpt`；
