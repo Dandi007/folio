@@ -10,7 +10,7 @@ Use `ckpt` to externalize everything worth keeping from active context into the 
 ## 1. Locate or Create the Case
 
 1. Before creating a new Case, call `folio_list` or `folio_search` to check whether a Case already exists for this effort. Reuse existing Cases; never open a Case for one-off chat or an unbounded catch-all team stream.
-2. When resuming an existing Case, start with `folio_read(case_id)` to read the one-page `index.md` (and `golden-order.md` as needed). Use `folio_search` + `folio_read(start_line, end_line)` for selective progressive disclosure—never dump the entire Case into context by default.
+2. When resuming an existing Case, start with `folio_read(case_id)` to read the one-page `index.md` (and `golden-order.md` as needed). Use `folio_search` + `folio_read(case_id, filename, start_line, end_line)` for selective progressive disclosure—never dump the entire Case into context by default.
 
 ## 2. Four-Step Handover Flow
 

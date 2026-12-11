@@ -5,15 +5,19 @@ set -euo pipefail
 #
 # Safety guarantees:
 #   - Strictly READ-ONLY: only executes `.find(...)` cursor iteration against MongoDB.
-#   - Streams one JSON record per line (NDJSON) so multi-GB datasets never hit V8 string length limits.
-#   - Never modifies or deletes any collection in the source docstore database.
+#   - Sets `umask 077` and writes atomically to a 0600 temp file, replacing the target ONLY
+#     after NDJSON validation succeeds (failed reruns never truncate an existing snapshot).
+#   - Refuses empty snapshots (folders=0) unless ALLOW_EMPTY_EXPORT=1 is explicitly set.
+#   - Streams one JSON record per line (NDJSON) so multi-GB datasets never hit V8 string limits.
 #
 # Usage:
 #   # Option A: Direct host mongosh
-#   DOCSTORE_MONGO_URI="mongodb://127.0.0.1:27017/docstore" bash deploy/export-docstore.sh /tmp/docstore-export.ndjson
+#   DOCSTORE_MONGO_URI="mongodb://127.0.0.1:27017/docstore" bash deploy/export-docstore.sh deploy/backups/docstore-export.ndjson
 #
 #   # Option B: Via existing MongoDB Docker container
-#   MONGO_CONTAINER="docstore-mongo-1" DOCSTORE_DB="docstore" bash deploy/export-docstore.sh /tmp/docstore-export.ndjson
+#   MONGO_CONTAINER="docstore-mongo-1" DOCSTORE_DB="docstore" bash deploy/export-docstore.sh deploy/backups/docstore-export.ndjson
+
+umask 077
 
 OUT_FILE="${1:-}"
 if [[ -z "${OUT_FILE}" ]]; then
@@ -23,6 +27,15 @@ fi
 
 DOCSTORE_DB="${DOCSTORE_DB:-docstore}"
 DOCSTORE_MONGO_URI="${DOCSTORE_MONGO_URI:-mongodb://127.0.0.1:27017/${DOCSTORE_DB}}"
+ALLOW_EMPTY_EXPORT="${ALLOW_EMPTY_EXPORT:-0}"
+
+OUT_DIR="$(dirname "${OUT_FILE}")"
+mkdir -p "${OUT_DIR}"
+TMP_FILE="${OUT_FILE}.tmp.$$"
+cleanup() {
+  rm -f "${TMP_FILE}"
+}
+trap cleanup EXIT
 
 JS_QUERY='
 const toIso = (v) => (v instanceof Date ? v.toISOString() : (v ? String(v) : new Date(0).toISOString()));
@@ -61,28 +74,54 @@ db.getCollection("wf_docs").find(aliveQuery).forEach((d) => {
 });
 '
 
-mkdir -p "$(dirname "${OUT_FILE}")"
-
 if [[ -n "${MONGO_CONTAINER:-}" ]]; then
-  docker exec -i "${MONGO_CONTAINER}" mongosh --quiet "${DOCSTORE_DB}" --eval "${JS_QUERY}" > "${OUT_FILE}"
+  docker exec -i "${MONGO_CONTAINER}" mongosh --quiet "${DOCSTORE_DB}" --eval "${JS_QUERY}" > "${TMP_FILE}"
 else
-  mongosh --quiet "${DOCSTORE_MONGO_URI}" --eval "${JS_QUERY}" > "${OUT_FILE}"
+  mongosh --quiet "${DOCSTORE_MONGO_URI}" --eval "${JS_QUERY}" > "${TMP_FILE}"
 fi
 
-node -e '
+chmod 600 "${TMP_FILE}"
+
+ALLOW_EMPTY_EXPORT="${ALLOW_EMPTY_EXPORT}" node -e '
   const fs = require("node:fs");
   const readline = require("node:readline");
   (async () => {
-    let folders = 0, docs = 0;
-    const tenants = new Set();
-    const rl = readline.createInterface({ input: fs.createReadStream(process.argv[1], "utf8"), crlfDelay: Infinity });
+    const file = process.argv[1];
+    const allowEmpty = process.env.ALLOW_EMPTY_EXPORT === "1";
+    let folders = 0, docs = 0, lineNo = 0;
+    const perTenant = new Map();
+    const rl = readline.createInterface({ input: fs.createReadStream(file, "utf8"), crlfDelay: Infinity });
     for await (const line of rl) {
+      lineNo++;
       if (!line.trim()) continue;
-      const obj = JSON.parse(line);
-      if (obj.kind === "folder") { folders++; tenants.add(obj.tenant); }
-      else if (obj.kind === "doc") { docs++; }
+      let obj;
+      try {
+        obj = JSON.parse(line);
+      } catch (err) {
+        console.error(`[export-docstore] ERROR: malformed JSON at line ${lineNo}: ${err.message}`);
+        process.exit(1);
+      }
+      if (obj.kind === "folder") {
+        folders++;
+        const t = String(obj.tenant || "personal");
+        perTenant.set(t, (perTenant.get(t) || 0) + 1);
+      } else if (obj.kind === "doc") {
+        docs++;
+      } else {
+        console.error(`[export-docstore] ERROR: unexpected record kind at line ${lineNo}: ${String(obj.kind)}`);
+        process.exit(1);
+      }
     }
-    const mb = (fs.statSync(process.argv[1]).size / 1024 / 1024).toFixed(2);
-    console.log(`[export-docstore] OK: file=${process.argv[1]} size=${mb}MB folders=${folders} docs=${docs} tenants=${[...tenants].join(",")}`);
+    if (folders === 0 && !allowEmpty) {
+      console.error("[export-docstore] ERROR: exported 0 folders (wrong DOCSTORE_DB or empty source?). Set ALLOW_EMPTY_EXPORT=1 to override.");
+      process.exit(1);
+    }
+    const mb = (fs.statSync(file).size / 1024 / 1024).toFixed(2);
+    const tenantSummary = [...perTenant.entries()].map(([t, n]) => `${t}=${n}`).join(",");
+    console.log(`[export-docstore] OK: size=${mb}MB folders=${folders} docs=${docs} tenants={${tenantSummary}}`);
   })();
-' "${OUT_FILE}"
+' "${TMP_FILE}"
+
+mv -f "${TMP_FILE}" "${OUT_FILE}"
+trap - EXIT
+echo "[export-docstore] Saved atomically (mode 0600): ${OUT_FILE}"

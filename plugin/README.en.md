@@ -32,14 +32,16 @@ Copy or symlink `plugin/skills/ckpt` into your agent's skills directory (e.g., `
 }
 ```
 
-**Single-user local `stdio` mode (zero daemon, single-file SQLite)**:
+**Single-user local `stdio` mode (zero daemon, single-file SQLite; requires Node 24+)**:
+
+> Note: MCP client JSON `args` are passed directly to `node` without shell `~` expansion. Always pass an **absolute path** to `--db`.
 
 ```json
 {
   "mcpServers": {
     "folio": {
       "command": "node",
-      "args": ["/path/to/folio/server/dist/index.js", "--stdio", "--db", "~/.local/share/folio/folio.db"]
+      "args": ["/abs/path/to/folio/server/dist/index.js", "--stdio", "--db", "/abs/path/to/folio.db"]
     }
   }
 }
