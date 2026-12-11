@@ -1,65 +1,69 @@
-/**
- * Folio reference server entrypoint (scaffold stub for E2E harness PR).
- * Implementation will be added in subsequent PRs to make `make e2e` pass.
- */
-import { createServer } from "node:http";
+#!/usr/bin/env node
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { TokenAuth } from "./auth.js";
+import { createFolioHttpServer } from "./http/server.js";
+import { createFolioMcpServer } from "./mcp/server.js";
+import { FolioService } from "./service.js";
+import { SqliteFolioStore } from "./store/sqlite.js";
 
-const args = process.argv.slice(2);
-const isStdio = args.includes("--stdio");
+function getArgValue(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  if (idx !== -1 && idx + 1 < args.length) {
+    return args[idx + 1];
+  }
+  return undefined;
+}
 
-if (isStdio) {
-  // Stub stdio mode: respond with JSON-RPC method-not-implemented until server is implemented.
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk: string) => {
-    buffer += chunk;
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try {
-        const msg = JSON.parse(line) as { id?: string | number | null };
-        if (msg.id !== undefined) {
-          process.stdout.write(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              id: msg.id,
-              error: { code: -32601, message: "Folio server not implemented yet (E2E red baseline)" },
-            }) + "\n",
-          );
-        }
-      } catch {
-        process.stdout.write(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: null,
-            error: { code: -32700, message: "Parse error" },
-          }) + "\n",
-        );
-      }
-    }
-  });
-} else {
-  const port = Number(process.env.FOLIO_PORT ?? 8080);
-  const host = process.env.FOLIO_HOST ?? "0.0.0.0";
+async function main() {
+  const args = process.argv.slice(2);
+  const isStdio = args.includes("--stdio");
+  const dbPath = getArgValue(args, "--db") ?? process.env.FOLIO_DB ?? "/data/folio.db";
 
-  const server = createServer((req, res) => {
-    if (req.url === "/healthz" && req.method === "GET") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true, status: "stub" }));
-      return;
-    }
-    res.writeHead(501, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "NOT_IMPLEMENTED", message: "Folio server not implemented yet (E2E red baseline)" }));
-  });
+  const store = new SqliteFolioStore(dbPath);
+  const service = new FolioService(store);
+
+  if (isStdio) {
+    const actor = {
+      tenant: getArgValue(args, "--tenant") ?? process.env.FOLIO_TENANT ?? "local",
+      actor: getArgValue(args, "--actor") ?? process.env.FOLIO_ACTOR ?? "local",
+      scope: "write" as const,
+    };
+    const mcpServer = createFolioMcpServer(service, actor);
+    const transport = new StdioServerTransport();
+    await mcpServer.connect(transport);
+
+    const shutdown = () => {
+      void mcpServer.close();
+      store.close();
+      process.exit(0);
+    };
+    process.on("SIGTERM", shutdown);
+    process.on("SIGINT", shutdown);
+    return;
+  }
+
+  const port = Number(getArgValue(args, "--port") ?? process.env.FOLIO_PORT ?? 8080);
+  const host = getArgValue(args, "--host") ?? process.env.FOLIO_HOST ?? "0.0.0.0";
+  const authMode = (process.env.FOLIO_AUTH_MODE ?? "token").toLowerCase() === "local" ? "local" : "token";
+  const auth = new TokenAuth(store);
+
+  const server = createFolioHttpServer({ service, auth, authMode });
 
   server.listen(port, host, () => {
-    console.log(`[folio-server stub] listening on http://${host}:${port}`);
+    console.log(`[folio-server] listening on http://${host}:${port} (db=${dbPath}, auth=${authMode})`);
   });
 
   const shutdown = () => {
-    server.close(() => process.exit(0));
+    server.close(() => {
+      store.close();
+      process.exit(0);
+    });
   };
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
 }
+
+main().catch((err) => {
+  console.error("[folio-server] fatal startup error:", err);
+  process.exit(1);
+});
