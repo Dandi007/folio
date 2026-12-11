@@ -11,7 +11,8 @@ This directory records key design trade-offs behind Folio and why they were made
 
 | ID | Title | Status |
 |---|---|---|
-| [0001](./0001-two-first-class-citizens.en.md) | Only Two First-Class Citizens per Case: `Index` and `Golden Order` | Accepted |
+| [0001](./0001-two-first-class-citizens.en.md) | Only Two First-Class Citizens per Case: `Index` and `Golden Order` | Superseded by 0005 |
 | [0002](./0002-semantic-mcp-over-engine-primitives.en.md) | Separate 5 Engine Primitives from the Semantic MCP Surface | Accepted |
 | [0003](./0003-runtime-agnostic-thin-skill-plugin.en.md) | Stay Runtime-Agnostic with a Thin Skill-Only Plugin | Accepted |
 | [0004](./0004-flat-case-and-llm-ergonomic-edits.en.md) | Flat Single-Level Cases & LLM-Ergonomic File Read/Edit Interfaces | Accepted |
+| [0005](./0005-history-ledger-ckpt-and-drop-status-enum.en.md) | Add `History` Ledger, Define Core `ckpt` Skill, and Drop `status` Enum | Accepted |

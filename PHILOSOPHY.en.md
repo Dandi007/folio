@@ -32,19 +32,20 @@ There is a crisp boundary here:
 
 ---
 
-## 2. Core Model: Folio, Case, and Two First-Class Citizens
+## 2. Core Model: Folio, Case, and Three First-Class Citizens
 
 Why **Folio** for the system and **Case** for each unit inside it?
 
 - **Folio** evokes a hardcover folder—restrained, orderly, built to hold the complete archive of one effort.
-- **Case** is the aggregation unit for one effort inside Folio—conceptually a **flat, single-level folder** (no nested subdirectories). `case_id + filename` is the unique coordinate; a Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, notes, drafts—organized however fits the work).
+- **Case** is the aggregation unit for one effort inside Folio—conceptually a **flat, single-level folder** (no nested subdirectories). `case_id + filename` is the unique coordinate; a Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, inventories, drafts—organized however fits the work).
 
-Inside a Case, there are **two and only two First-Class Citizens** protected by hard server-side contracts:
+Inside a Case, there are **three and only three First-Class Citizens** protected by hard server-side contracts:
 
-1. **`Index` (the cover)**: the first page you see when opening a Case. Always written in **final state**—only what is true right now: goal, current status, next steps, open questions, and material directory.
-2. **`Golden Order` (the human-intent ledger—named after the Golden Order in *Elden Ring*)**: strictly **append-only**. Records explicit human intent, constraints, trade-offs, and corrections with original quotes and provenance; never mutated or deleted in place.
+1. **`Index` (one-page cover)**: the first page you see when opening a Case. Always written as a lean **final-state** overview and directory—goal, current status, next steps, open questions, and file manifest; detailed content lives in Free Docs.
+2. **`Golden Order` (the human-intent ledger—named after the Golden Order in *Elden Ring*)**: strictly **append-only**. Records distilled, aligned human intent, constraints, trade-offs, and corrections with original quotes and provenance; never mutated or deleted in place.
+3. **`History` (the process ledger)**: strictly **append-only**. Records milestones, progress, and superseded context in numbered chunks—serving as the durable audit trail so final-state documents stay lean and searchable when tracing provenance.
 
-Everything else is a free document. **Only the two non-negotiables are first-class citizens (preserving "current truth" and "undistorted human intent"), leaving everything else free**—the minimal necessary constraint.
+Everything else is a Free Doc, and **every Free Doc likewise maintains the latest, most accurate final state for its topic**. Because append-only `History` preserves the trail, `Index` and every Free Doc can stay clean, authoritative, and free of historical clutter.
 
 ---
 
@@ -59,14 +60,14 @@ Folio is completely decoupled from any specific agent runtime and does not inter
 
 **Server-side MCP contracts prevent structural rot; lightweight Skills guide semantic quality**—clean separation, zero runtime coupling.
 
-### 3.2 Final-State Index, Append-Only Golden Order
+### 3.2 Final-State Docs, Append-Only Ledgers
 
 This is Folio's core structural split:
 
-- **`Index` is always rewritten in final state.** Never stack "Latest update: now Y" next to "Previously X". Any incoming reader sees current truth unambiguously on page one.
-- **`Golden Order` is strictly append-only.** Recorded human decisions and corrections are never overwritten or deleted. When the human changes direction, a new numbered entry is appended that explicitly `supersedes` the earlier entry.
+- **`Index` and every Free Doc maintain the latest, most accurate final state.** `Index` is a one-page overview while Free Docs hold topic details; never stack "Latest update: now Y" next to "Previously X". Any reader opening any document sees authoritative current truth.
+- **`Golden Order` and `History` are strictly append-only.** Recorded human decisions (`Golden Order`) and milestone/process chunks (`History`) are never overwritten or deleted. When human intent changes, append a new `Golden Order` entry that explicitly `supersedes` the earlier one; superseded process context is recorded as a `History` chunk.
 
-This split preserves two usually conflicting properties at once: **near-zero onboarding cost** and **an intact causal trail of human intent**.
+This split preserves two usually conflicting properties at once: **near-zero onboarding cost** and **an intact causal and audit trail**.
 
 ### 3.3 Progressive Disclosure
 
@@ -114,7 +115,7 @@ The underlying document engine needs only **5 orthogonal primitives** (`list / s
 
 **Semantic MCP Adaptation**: Rather than exposing raw generic engine primitives directly to agents, the MCP layer adds a thin semantic adapter that encodes first-class contracts into tool names and schemas. For example:
 
-- Expose a dedicated **`add_golden_order`** instead of a generic `append(any_file)` (`Golden Order` can only be appended here; `write` or `delete` on it is rejected);
+- Expose dedicated **`folio_add_golden_order`** and **`folio_append_history`** tools instead of a generic `append(any_file)` (both ledgers are append-only and reject `write` / `edit` / `delete`);
 - Expose a section-based `Index` update tool so models naturally update only changed sections without corrupting cover structure.
 
 The engine stays minimal and general; the MCP surface fits Case-centric collaboration—keeping the tool count small while minimizing misuse.
@@ -129,8 +130,8 @@ Even the cleanest tool turns into a junk drawer without discipline. Working with
    Create a Case only when work spans sessions, involves multiple collaborators, or produces durable outputs. Reuse existing Cases for ongoing work.
 2. **Distill, understand, and align human intent before writing to `Golden Order`.**
    `Golden Order` is neither a raw chat dump nor a mechanical transcript of every casual remark. Agents synthesize the human's actual constraints, will, trade-offs, and rationale, align on them, and then `append` with key quotes and provenance. Agent hypotheses and open questions belong in `Index` or free docs—never disguised as human decisions. This discipline is reinforced via Skills.
-3. **Refresh `Index` on every milestone or handoff.**
-   Rewrite current status and next steps in final state whenever a phase advances or work changes hands. Move superseded context into a free document (e.g., notes/history) if worth keeping, never leaving stale paragraphs on the cover.
+3. **Run `ckpt` (Checkpoint / Handover) on every milestone or handoff.**
+   Whenever a phase advances or work changes hands, invoke the core **`ckpt`** Skill to dump everything worth preserving from active context into the Case: append aligned human constraints to `Golden Order`, record progress and superseded context as a `History` chunk, update authoritative Free Docs to final state, and refresh the one-page `Index`.
 4. **Store context, not the codebase.**
    Keep goals, decisions, status, key evidence, and pointers (paths, PRs, links) in the Case—never copy entire repositories or giant raw logs into it.
 
@@ -144,5 +145,5 @@ Knowing what not to build matters as much as knowing what to build. Folio explic
 - **Tied to any specific agent runtime**: any MCP-capable client works out of the box; the client side only distributes lightweight Skill best practices.
 - **A black-box auto-memory extractor**: no silent background compression of every turn into unverifiable vector fragments.
 - **A general file drive or binary store**: no large binaries or media blobs.
-- **An over-templated bureaucracy**: beyond the two first-class citizens (`Index` and `Golden Order`), no rigid naming or formatting rules on other files.
+- **An over-templated bureaucracy**: beyond the three first-class citizens (`Index`, `Golden Order`, and `History`), no rigid naming or formatting rules on other files.
 - **Tied to one implementation**: the paradigm defined here stands independently of any codebase.
