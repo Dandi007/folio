@@ -1,0 +1,65 @@
+# Isolated Docker Compose topology for Folio E2E integration tests.
+# - Internal network only, no published host ports (safe for parallel multi-agent runs).
+# - Ephemeral named volumes torn down with `docker compose down -v` on exit.
+
+services:
+  folio-server:
+    image: ${FOLIO_SERVER_IMAGE:-folio-server:e2e}
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+    environment:
+      FOLIO_HOST: "0.0.0.0"
+      FOLIO_PORT: "8080"
+      FOLIO_DB: "/data/folio.db"
+      FOLIO_AUTH_MODE: "token"
+    volumes:
+      - folio-data:/data
+      - ./fixtures:/fixtures:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 1s
+      timeout: 2s
+      retries: 20
+    networks:
+      - e2e-net
+
+  e2e-runner:
+    image: ${FOLIO_E2E_IMAGE:-folio-e2e-runner:e2e}
+    build:
+      context: ..
+      dockerfile: e2e/Dockerfile
+      args:
+        FOLIO_SERVER_IMAGE: ${FOLIO_SERVER_IMAGE:-folio-server:e2e}
+    depends_on:
+      folio-server:
+        condition: service_healthy
+    environment:
+      FOLIO_BASE_URL: "http://folio-server:8080"
+      FOLIO_MCP_URL: "http://folio-server:8080/mcp"
+      FOLIO_TRANSPORT: "${FOLIO_TRANSPORT:-http}"
+      FOLIO_TOKEN_A_WRITE: "${FOLIO_TOKEN_A_WRITE:-}"
+      FOLIO_TOKEN_A_READ: "${FOLIO_TOKEN_A_READ:-}"
+      FOLIO_TOKEN_A_ACTOR2: "${FOLIO_TOKEN_A_ACTOR2:-}"
+      FOLIO_TOKEN_B_WRITE: "${FOLIO_TOKEN_B_WRITE:-}"
+      FOLIO_TOKEN_EXPIRED: "${FOLIO_TOKEN_EXPIRED:-}"
+      FOLIO_TOKEN_REVOKED: "${FOLIO_TOKEN_REVOKED:-}"
+      FOLIO_RESTART_PHASE: "${FOLIO_RESTART_PHASE:-}"
+      FOLIO_STATE_DIR: "/state"
+      FOLIO_MIGRATION_REPORT: "/state/migration-report.json"
+      FOLIO_MIGRATION_FIXTURE: "/e2e/fixtures/docstore-export.sample.json"
+    volumes:
+      - e2e-state:/state
+    networks:
+      - e2e-net
+    profiles:
+      - runner
+
+volumes:
+  folio-data:
+  e2e-state:
+
+networks:
+  e2e-net:
+    driver: bridge
+    internal: true
