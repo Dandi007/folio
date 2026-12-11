@@ -56,7 +56,7 @@ docker run --rm --network=none \
       }
       const ms = Date.parse(raw);
       if (Number.isNaN(ms)) {
-        throw new Error(`Invalid timestamp '${raw}' in export`);
+        throw new Error(`Invalid timestamp "${raw}" in export`);
       }
       return new Date(ms).toISOString();
     }
