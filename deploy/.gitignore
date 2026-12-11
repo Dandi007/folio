@@ -1,0 +1,8 @@
+# Local runtime secrets, SQLite data, and accidental snapshots must never be committed
+.env
+data/
+backups/
+*.db
+*.db-wal
+*.db-shm
+*.ndjson
