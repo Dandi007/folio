@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { FolioError, type CaseRecord, type FileRecord, type FileSnapshotRecord, type SearchHit, type TokenRecord } from "../types.js";
-import type { FolioStore, ListCasesFilter, ListCasesResult, SearchFilter } from "./interface.js";
+import type { FileMetaRecord, FolioStore, ListCasesFilter, ListCasesResult, SearchFilter } from "./interface.js";
 
 interface RawCaseRow {
   tenant: string;
@@ -136,33 +136,36 @@ export class SqliteFolioStore implements FolioStore {
     this.db = new DatabaseSync(dbPath);
     // CRITICAL: set busy_timeout FIRST before any PRAGMA or DDL that acquires a write lock
     // (prevents SQLITE_BUSY when multiple stdio processes cold-start against a fresh DB simultaneously).
-    this.db.exec("PRAGMA busy_timeout = 10000;");
+    // Keep busy_timeout short (2.5s) and synchronous=FULL in WAL mode so committed writes
+    // (including token revocations) survive sudden host power loss without stalling HTTP threads.
+    this.db.exec("PRAGMA busy_timeout = 2500;");
     this.withBusyRetry(() => {
       this.db.exec(`
         PRAGMA journal_mode = WAL;
         PRAGMA foreign_keys = ON;
-        PRAGMA synchronous = NORMAL;
+        PRAGMA synchronous = FULL;
       `);
     });
     this.withWriteTx(() => this.migrateSchema());
   }
 
   private withBusyRetry<T>(fn: () => T): T {
-    const maxAttempts = 25;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const deadline = Date.now() + 5000;
+    let attempt = 0;
+    while (true) {
+      attempt += 1;
       try {
         return fn();
       } catch (err) {
         const msg = String(err);
-        if ((msg.includes("SQLITE_BUSY") || msg.includes("database is locked")) && attempt < maxAttempts) {
-          const delayMs = Math.min(200, 10 * attempt);
+        if ((msg.includes("SQLITE_BUSY") || msg.includes("database is locked")) && Date.now() < deadline) {
+          const delayMs = Math.min(100, 10 * attempt);
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
           continue;
         }
         throw err;
       }
     }
-    throw new Error("SQLite busy retry exhausted");
   }
 
   private migrateSchema(): void {
@@ -218,10 +221,9 @@ export class SqliteFolioStore implements FolioStore {
       );
 
       CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
-        tenant UNINDEXED,
-        case_id UNINDEXED,
-        filename UNINDEXED,
         body,
+        content='files',
+        content_rowid='rowid',
         tokenize='trigram'
       );
 
@@ -249,8 +251,10 @@ export class SqliteFolioStore implements FolioStore {
     if (this.inTx) {
       return fn();
     }
-    const maxAttempts = 20;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const deadline = Date.now() + 5000;
+    let attempt = 0;
+    while (true) {
+      attempt += 1;
       try {
         this.db.exec("BEGIN IMMEDIATE");
         this.inTx = true;
@@ -270,15 +274,14 @@ export class SqliteFolioStore implements FolioStore {
         }
       } catch (err) {
         const msg = String(err);
-        if ((msg.includes("SQLITE_BUSY") || msg.includes("database is locked")) && attempt < maxAttempts) {
-          const delayMs = Math.min(200, 10 * attempt);
+        if ((msg.includes("SQLITE_BUSY") || msg.includes("database is locked")) && Date.now() < deadline) {
+          const delayMs = Math.min(100, 10 * attempt);
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
           continue;
         }
         throw err;
       }
     }
-    throw new Error("Failed to acquire SQLite write transaction after retries");
   }
 
   getCase(tenant: string, caseId: string): CaseRecord | null {
@@ -349,28 +352,24 @@ export class SqliteFolioStore implements FolioStore {
       clauses.push("updated_at >= ?");
       params.push(filter.updated_since);
     }
+    if (filter.tag) {
+      const normalizedTag = filter.tag.trim().toLowerCase();
+      if (normalizedTag.length > 0) {
+        clauses.push("EXISTS (SELECT 1 FROM json_each(cases.tags_json) WHERE value = ?)");
+        params.push(normalizedTag);
+      }
+    }
     if (filter.cursor) {
       const { updatedAt, id } = decodeCursor(filter.cursor);
       clauses.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
       params.push(updatedAt, updatedAt, id);
     }
 
-    const sql = `SELECT * FROM cases WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id DESC`;
+    params.push(filter.limit + 1);
+    const sql = `SELECT * FROM cases WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT ?`;
     const rows = this.db.prepare(sql).all(...params) as unknown as RawCaseRow[];
 
-    const normalizedTag = filter.tag ? filter.tag.trim().toLowerCase() : null;
-    const matched: CaseRecord[] = [];
-    for (const row of rows) {
-      const rec = toCase(row);
-      if (normalizedTag && !rec.tags.includes(normalizedTag)) {
-        continue;
-      }
-      matched.push(rec);
-      if (matched.length > filter.limit) {
-        break;
-      }
-    }
-
+    const matched = rows.map(toCase);
     let nextCursor: string | null = null;
     if (matched.length > filter.limit) {
       matched.pop();
@@ -391,6 +390,32 @@ export class SqliteFolioStore implements FolioStore {
     return row ? toFile(row) : null;
   }
 
+  listFileMetas(tenant: string, caseId: string): FileMetaRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT tenant, case_id, filename, revision, lines, bytes, deleted, next_entry_no,
+                created_at, updated_at, created_by, updated_by
+         FROM files
+         WHERE tenant = ? AND case_id = ? AND deleted = 0
+         ORDER BY filename ASC`,
+      )
+      .all(tenant, caseId) as unknown as Array<Omit<RawFileRow, "body">>;
+    return rows.map((row) => ({
+      tenant: row.tenant,
+      case_id: row.case_id,
+      filename: row.filename,
+      revision: row.revision,
+      lines: row.lines,
+      bytes: row.bytes,
+      deleted: row.deleted !== 0,
+      next_entry_no: row.next_entry_no,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      created_by: row.created_by,
+      updated_by: row.updated_by,
+    }));
+  }
+
   listFiles(tenant: string, caseId: string): FileRecord[] {
     const rows = this.db
       .prepare("SELECT * FROM files WHERE tenant = ? AND case_id = ? AND deleted = 0 ORDER BY filename ASC")
@@ -398,8 +423,18 @@ export class SqliteFolioStore implements FolioStore {
     return rows.map(toFile);
   }
 
-  upsertFileAndSnapshot(file: FileRecord): void {
-    this.db
+  upsertFileAndSnapshot(file: FileRecord, opts?: { skipFts?: boolean }): void {
+    const skipFts = Boolean(opts?.skipFts);
+    let prev: { rowid: number; body: string; deleted: number } | undefined;
+    if (!skipFts) {
+      prev = this.db
+        .prepare("SELECT rowid, body, deleted FROM files WHERE tenant = ? AND case_id = ? AND filename = ?")
+        .get(file.tenant, file.case_id, file.filename) as
+        | { rowid: number; body: string; deleted: number }
+        | undefined;
+    }
+
+    const row = this.db
       .prepare(
         `INSERT INTO files (
            tenant, case_id, filename, body, revision, lines, bytes, deleted, next_entry_no,
@@ -412,10 +447,13 @@ export class SqliteFolioStore implements FolioStore {
            bytes = excluded.bytes,
            deleted = excluded.deleted,
            next_entry_no = excluded.next_entry_no,
+           created_at = CASE WHEN files.deleted = 1 THEN excluded.created_at ELSE files.created_at END,
+           created_by = CASE WHEN files.deleted = 1 THEN excluded.created_by ELSE files.created_by END,
            updated_at = excluded.updated_at,
-           updated_by = excluded.updated_by`,
+           updated_by = excluded.updated_by
+         RETURNING rowid`,
       )
-      .run(
+      .get(
         file.tenant,
         file.case_id,
         file.filename,
@@ -429,7 +467,7 @@ export class SqliteFolioStore implements FolioStore {
         file.updated_at,
         file.created_by,
         file.updated_by,
-      );
+      ) as { rowid: number };
 
     this.db
       .prepare(
@@ -452,26 +490,37 @@ export class SqliteFolioStore implements FolioStore {
         file.updated_by,
       );
 
-    // Keep FTS index synchronized atomically within the same transaction
-    this.db
-      .prepare("DELETE FROM files_fts WHERE tenant = ? AND case_id = ? AND filename = ?")
-      .run(file.tenant, file.case_id, file.filename);
-    if (!file.deleted) {
-      this.db
-        .prepare("INSERT INTO files_fts (tenant, case_id, filename, body) VALUES (?, ?, ?, ?)")
-        .run(file.tenant, file.case_id, file.filename, file.body);
+    if (!skipFts) {
+      // Keep external-content FTS5 index synchronized in O(1) via rowid
+      if (prev && prev.deleted === 0) {
+        this.db
+          .prepare("INSERT INTO files_fts(files_fts, rowid, body) VALUES('delete', ?, ?)")
+          .run(prev.rowid, prev.body);
+      }
+      if (!file.deleted) {
+        this.db
+          .prepare("INSERT INTO files_fts(rowid, body) VALUES(?, ?)")
+          .run(row.rowid, file.body);
+      }
     }
   }
 
   markFileDeleted(tenant: string, caseId: string, filename: string, updatedAt: string, updatedBy: string): void {
+    const prev = this.db
+      .prepare("SELECT rowid, body, deleted FROM files WHERE tenant = ? AND case_id = ? AND filename = ?")
+      .get(tenant, caseId, filename) as { rowid: number; body: string; deleted: number } | undefined;
+
     this.db
       .prepare(
         "UPDATE files SET deleted = 1, updated_at = ?, updated_by = ? WHERE tenant = ? AND case_id = ? AND filename = ?",
       )
       .run(updatedAt, updatedBy, tenant, caseId, filename);
-    this.db
-      .prepare("DELETE FROM files_fts WHERE tenant = ? AND case_id = ? AND filename = ?")
-      .run(tenant, caseId, filename);
+
+    if (prev && prev.deleted === 0) {
+      this.db
+        .prepare("INSERT INTO files_fts(files_fts, rowid, body) VALUES('delete', ?, ?)")
+        .run(prev.rowid, prev.body);
+    }
   }
 
   getFileSnapshot(tenant: string, caseId: string, filename: string, revision: number): FileSnapshotRecord | null {
@@ -512,9 +561,7 @@ export class SqliteFolioStore implements FolioStore {
         SELECT f.*
         FROM files_fts
         JOIN files f
-          ON f.tenant = files_fts.tenant
-         AND f.case_id = files_fts.case_id
-         AND f.filename = files_fts.filename
+          ON f.rowid = files_fts.rowid
         JOIN cases c
           ON c.tenant = f.tenant
          AND c.id = f.case_id
@@ -577,15 +624,11 @@ export class SqliteFolioStore implements FolioStore {
 
   rebuildSearchIndex(): number {
     return this.withWriteTx(() => {
-      this.db.exec("DELETE FROM files_fts");
-      const rows = this.db
-        .prepare("SELECT tenant, case_id, filename, body FROM files WHERE deleted = 0")
-        .all() as unknown as Array<{ tenant: string; case_id: string; filename: string; body: string }>;
-      const insert = this.db.prepare("INSERT INTO files_fts (tenant, case_id, filename, body) VALUES (?, ?, ?, ?)");
-      for (const r of rows) {
-        insert.run(r.tenant, r.case_id, r.filename, r.body);
-      }
-      return rows.length;
+      this.db.exec("INSERT INTO files_fts(files_fts) VALUES('delete-all')");
+      const res = this.db
+        .prepare("INSERT INTO files_fts (rowid, body) SELECT rowid, body FROM files WHERE deleted = 0")
+        .run();
+      return Number(res.changes);
     });
   }
 

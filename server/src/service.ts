@@ -5,20 +5,22 @@ import {
   APPEND_ONLY_FILES,
   appendLedgerBlock,
   applyAtomicEdits,
+  assertNoNul,
   buildDefaultIndex,
   checkIndexSizeWarning,
-  countLines,
   formatEntryDate,
   GOLDEN_ORDER_FILENAME,
   HISTORY_FILENAME,
   INDEX_FILENAME,
+  normalizeIsoTimestamp,
   normalizeTags,
+  parseEntryNumbers,
   renderGoldenOrderEntry,
   renderHistoryEntry,
   sliceLineRange,
-  utf8Bytes,
   validateFileBody,
   validateFilename,
+  validateNonEmptyText,
   validateSingleLine,
   validateTitle,
 } from "./validation.js";
@@ -48,11 +50,14 @@ export class FolioService {
     },
   ) {
     if (params.case_id !== undefined) {
+      if (typeof params.case_id !== "string" || params.case_id.length === 0) {
+        throw new FolioError("INVALID_INPUT", "case_id must be a non-empty string");
+      }
       const c = this.store.getCase(actor.tenant, params.case_id);
       if (!c) {
         throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
       }
-      const files = this.store.listFiles(actor.tenant, params.case_id).map((f) => ({
+      const files = this.store.listFileMetas(actor.tenant, params.case_id).map((f) => ({
         filename: f.filename,
         revision: f.revision,
         lines: f.lines,
@@ -63,6 +68,12 @@ export class FolioService {
       return { case_id: c.id, files };
     }
 
+    if (params.include_archived !== undefined && typeof params.include_archived !== "boolean") {
+      throw new FolioError("INVALID_INPUT", "include_archived must be a boolean");
+    }
+    const updatedSince =
+      params.updated_since === undefined ? undefined : normalizeIsoTimestamp("updated_since", params.updated_since);
+
     const limit = params.limit === undefined ? 50 : params.limit;
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
       throw new FolioError("INVALID_INPUT", "limit must be an integer between 1 and 200");
@@ -70,7 +81,7 @@ export class FolioService {
 
     const res = this.store.listCases({
       tenant: actor.tenant,
-      updated_since: params.updated_since,
+      updated_since: updatedSince,
       tag: params.tag,
       include_archived: Boolean(params.include_archived),
       limit,
@@ -100,6 +111,9 @@ export class FolioService {
     if (typeof params.q !== "string" || params.q.trim().length === 0) {
       throw new FolioError("INVALID_INPUT", "q must be a non-empty string");
     }
+    if (params.include_archived !== undefined && typeof params.include_archived !== "boolean") {
+      throw new FolioError("INVALID_INPUT", "include_archived must be a boolean");
+    }
     const limit = params.limit === undefined ? 20 : params.limit;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
       throw new FolioError("INVALID_INPUT", "limit must be an integer between 1 and 100");
@@ -116,7 +130,7 @@ export class FolioService {
       tenant: actor.tenant,
       q: params.q,
       case_id: params.case_id,
-      include_archived: params.case_id ? true : Boolean(params.include_archived),
+      include_archived: params.include_archived !== undefined ? params.include_archived : Boolean(params.case_id),
       limit,
     });
     return { hits };
@@ -295,7 +309,10 @@ export class FolioService {
       }
 
       const nextTitle = params.title === undefined ? existing.title : validateTitle(params.title);
-      const nextArchived = params.archived === undefined ? existing.archived : Boolean(params.archived);
+      if (params.archived !== undefined && typeof params.archived !== "boolean") {
+        throw new FolioError("INVALID_INPUT", "archived must be a boolean");
+      }
+      const nextArchived = params.archived === undefined ? existing.archived : params.archived;
       const nextTags = params.tags === undefined ? existing.tags : normalizeTags(params.tags);
       const nextRevision = existing.revision + 1;
       const now = new Date().toISOString();
@@ -515,8 +532,22 @@ export class FolioService {
   ) {
     assertWriteScope(actor);
     const title = validateSingleLine("title", params.title);
-    const quote = validateSingleLine("quote", params.quote);
+    const quote = validateNonEmptyText("quote", params.quote);
     const source = params.source === undefined ? undefined : validateSingleLine("source", params.source);
+
+    let points: string[] | undefined;
+    if (params.points !== undefined) {
+      if (!Array.isArray(params.points)) {
+        throw new FolioError("INVALID_INPUT", "points must be an array of strings");
+      }
+      points = params.points.map((pt, idx) => {
+        if (typeof pt !== "string") {
+          throw new FolioError("INVALID_INPUT", `points[${idx}] must be a string`);
+        }
+        assertNoNul(`points[${idx}]`, pt);
+        return pt;
+      });
+    }
 
     let supersedes: number[] | undefined;
     if (params.supersedes !== undefined) {
@@ -541,11 +572,11 @@ export class FolioService {
         throw new FolioError("NOT_FOUND", `Ledger '${GOLDEN_ORDER_FILENAME}' missing in case '${c.id}'`);
       }
 
-      const maxExisting = ledger.next_entry_no - 1;
       if (supersedes) {
+        const existingEntries = parseEntryNumbers(ledger.body);
         for (const n of supersedes) {
-          if (n > maxExisting) {
-            throw new FolioError("SUPERSEDES_NOT_FOUND", `Golden Order entry #${n} does not exist (max is #${maxExisting})`);
+          if (!existingEntries.has(n)) {
+            throw new FolioError("SUPERSEDES_NOT_FOUND", `Golden Order entry #${n} does not exist`);
           }
         }
       }
@@ -557,20 +588,19 @@ export class FolioService {
         title,
         quote,
         source,
-        points: params.points,
+        points,
         supersedes,
       });
       const nextBody = appendLedgerBlock(ledger.body, "# Golden Order", block);
-      const nextBytes = utf8Bytes(nextBody);
-      const nextLines = countLines(nextBody);
+      const validated = validateFileBody(nextBody);
       const nextRev = ledger.revision + 1;
 
       this.store.upsertFileAndSnapshot({
         ...ledger,
-        body: nextBody,
+        body: validated.body,
         revision: nextRev,
-        lines: nextLines,
-        bytes: nextBytes,
+        lines: validated.lines,
+        bytes: validated.bytes,
         next_entry_no: entryNo + 1,
         updated_at: now,
         updated_by: actor.actor,
@@ -582,8 +612,8 @@ export class FolioService {
         filename: GOLDEN_ORDER_FILENAME,
         entry: entryNo,
         revision: nextRev,
-        lines: nextLines,
-        bytes: nextBytes,
+        lines: validated.lines,
+        bytes: validated.bytes,
         updated_at: now,
       };
     });
@@ -595,9 +625,7 @@ export class FolioService {
   ) {
     assertWriteScope(actor);
     const title = validateSingleLine("title", params.title);
-    if (typeof params.body !== "string" || params.body.trim().length === 0) {
-      throw new FolioError("INVALID_INPUT", "body must be a non-empty string");
-    }
+    const entryBody = validateNonEmptyText("body", params.body);
 
     return this.store.withWriteTx(() => {
       const c = this.store.getCase(actor.tenant, params.case_id);
@@ -614,19 +642,18 @@ export class FolioService {
       const entryNo = ledger.next_entry_no;
       const block = renderHistoryEntry(entryNo, formatEntryDate(nowDate), {
         title,
-        body: params.body,
+        body: entryBody,
       });
       const nextBody = appendLedgerBlock(ledger.body, "# History", block);
-      const nextBytes = utf8Bytes(nextBody);
-      const nextLines = countLines(nextBody);
+      const validated = validateFileBody(nextBody);
       const nextRev = ledger.revision + 1;
 
       this.store.upsertFileAndSnapshot({
         ...ledger,
-        body: nextBody,
+        body: validated.body,
         revision: nextRev,
-        lines: nextLines,
-        bytes: nextBytes,
+        lines: validated.lines,
+        bytes: validated.bytes,
         next_entry_no: entryNo + 1,
         updated_at: now,
         updated_by: actor.actor,
@@ -638,8 +665,8 @@ export class FolioService {
         filename: HISTORY_FILENAME,
         entry: entryNo,
         revision: nextRev,
-        lines: nextLines,
-        bytes: nextBytes,
+        lines: validated.lines,
+        bytes: validated.bytes,
         updated_at: now,
       };
     });

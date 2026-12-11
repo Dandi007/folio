@@ -211,6 +211,50 @@ function errResult(err: unknown) {
   };
 }
 
+const ALL_TOOL_SCHEMAS = new Map(
+  [...READ_TOOL_DEFINITIONS, ...WRITE_TOOL_DEFINITIONS].map((t) => [t.name, t.inputSchema]),
+);
+
+function validateArgsAgainstSchema(toolName: string, rawArgs: unknown): Record<string, unknown> {
+  if (rawArgs === undefined || rawArgs === null) {
+    return {};
+  }
+  if (typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
+    throw new FolioError("INVALID_INPUT", "Tool arguments must be a JSON object");
+  }
+  const args = rawArgs as Record<string, unknown>;
+  const schema = ALL_TOOL_SCHEMAS.get(toolName) as
+    | {
+        required?: string[];
+        properties?: Record<string, { type?: string; items?: { type?: string } }>;
+      }
+    | undefined;
+  if (!schema) return args;
+
+  for (const reqKey of schema.required ?? []) {
+    if (args[reqKey] === undefined) {
+      throw new FolioError("INVALID_INPUT", `Missing required argument '${reqKey}'`);
+    }
+  }
+
+  const props = schema.properties ?? {};
+  for (const [key, val] of Object.entries(args)) {
+    if (val === undefined) continue;
+    const prop = props[key];
+    if (!prop || !prop.type) continue;
+    if (prop.type === "string" && typeof val !== "string") {
+      throw new FolioError("INVALID_INPUT", `Argument '${key}' must be a string`);
+    } else if (prop.type === "boolean" && typeof val !== "boolean") {
+      throw new FolioError("INVALID_INPUT", `Argument '${key}' must be a boolean`);
+    } else if (prop.type === "integer" && (typeof val !== "number" || !Number.isInteger(val))) {
+      throw new FolioError("INVALID_INPUT", `Argument '${key}' must be an integer`);
+    } else if (prop.type === "array" && !Array.isArray(val)) {
+      throw new FolioError("INVALID_INPUT", `Argument '${key}' must be an array`);
+    }
+  }
+  return args;
+}
+
 export function createFolioMcpServer(service: FolioService, actor: ActorContext): Server {
   const server = new Server(
     { name: "folio-server", version: "0.1.0" },
@@ -230,12 +274,13 @@ export function createFolioMcpServer(service: FolioService, actor: ActorContext)
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const name = req.params.name;
-    const args = (req.params.arguments ?? {}) as Record<string, unknown>;
 
     try {
       if (WRITE_TOOL_NAMES.has(name) && actor.scope !== "write") {
         throw new FolioError("FORBIDDEN", `Read-only credential cannot invoke '${name}'`);
       }
+
+      const args = validateArgsAgainstSchema(name, req.params.arguments);
 
       switch (name) {
         case "folio_list":

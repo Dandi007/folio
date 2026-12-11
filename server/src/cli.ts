@@ -1,10 +1,30 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TokenAuth } from "./auth.js";
-import { migrateDocstoreExport, type DocstoreExportPayload } from "./migrate/docstore.js";
+import { migrateDocstoreExport, migrateDocstoreNdjsonFile, type DocstoreExportPayload } from "./migrate/docstore.js";
 import { SqliteFolioStore } from "./store/sqlite.js";
 import type { TokenScope } from "./types.js";
+
+function isNdjsonFile(filePath: string): boolean {
+  if (filePath.endsWith(".ndjson") || filePath.endsWith(".jsonl")) return true;
+  const fd = openSync(filePath, "r");
+  try {
+    const buf = Buffer.alloc(4096);
+    const bytesRead = readSync(fd, buf, 0, buf.length, 0);
+    const head = buf.subarray(0, bytesRead).toString("utf8").trimStart();
+    const firstNewline = head.indexOf("\n");
+    if (firstNewline === -1) return false;
+    const firstLine = head.slice(0, firstNewline).trim();
+    if (!firstLine.startsWith("{") || !firstLine.endsWith("}")) return false;
+    const parsed = JSON.parse(firstLine) as { kind?: unknown };
+    return parsed.kind === "folder" || parsed.kind === "doc";
+  } catch {
+    return false;
+  } finally {
+    closeSync(fd);
+  }
+}
 
 function parseFlags(argv: string[]): { positionals: string[]; flags: Record<string, string | boolean> } {
   const positionals: string[] = [];
@@ -35,7 +55,7 @@ function reqFlag(flags: Record<string, string | boolean>, name: string): string 
   return v;
 }
 
-function main() {
+async function main() {
   const { positionals, flags } = parseFlags(process.argv.slice(2));
   const cmd = positionals[0];
   const sub = positionals[1];
@@ -87,9 +107,9 @@ function main() {
     if (cmd === "migrate-docstore") {
       const inputPath = reqFlag(flags, "input");
       const dryRun = Boolean(flags["dry-run"]);
-      const raw = readFileSync(inputPath, "utf8");
-      const payload = JSON.parse(raw) as DocstoreExportPayload;
-      const report = migrateDocstoreExport(store, payload, { dryRun });
+      const report = isNdjsonFile(inputPath)
+        ? await migrateDocstoreNdjsonFile(store, inputPath, { dryRun })
+        : migrateDocstoreExport(store, JSON.parse(readFileSync(inputPath, "utf8")) as DocstoreExportPayload, { dryRun });
       console.log(asJson ? JSON.stringify(report) : JSON.stringify(report, null, 2));
       return;
     }
@@ -125,9 +145,32 @@ function main() {
       const c = store.getCase(tenant, caseId);
       if (!c) throw new Error(`Case ${tenant}/${caseId} not found`);
       const files = store.listFiles(tenant, caseId);
-      mkdirSync(outDir, { recursive: true });
+
+      let outDirExists = false;
+      try {
+        const st = lstatSync(outDir);
+        if (st.isSymbolicLink() || !st.isDirectory()) {
+          throw new Error(`Refusing to export into non-directory or symlink path '${outDir}'`);
+        }
+        outDirExists = true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+          throw err;
+        }
+      }
+      if (!outDirExists) {
+        mkdirSync(outDir, { recursive: true, mode: 0o700 });
+      }
+
+      const openFlags = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
       for (const f of files) {
-        writeFileSync(join(outDir, f.filename), f.body, "utf8");
+        const target = join(outDir, f.filename);
+        const fd = openSync(target, openFlags, 0o600);
+        try {
+          writeFileSync(fd, f.body, "utf8");
+        } finally {
+          closeSync(fd);
+        }
       }
       const res = { ok: true, case_id: caseId, exported_files: files.length, out_dir: outDir };
       console.log(asJson ? JSON.stringify(res) : `Exported ${files.length} files to ${outDir}`);
@@ -142,10 +185,8 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (err) {
+main().catch((err) => {
   const message = err instanceof Error ? err.message : String(err);
   console.error(JSON.stringify({ code: "CLI_ERROR", message }));
   process.exit(1);
-}
+});
