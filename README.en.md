@@ -16,35 +16,34 @@ Read the full manifesto in **[PHILOSOPHY.en.md](./PHILOSOPHY.en.md)**.
 
 **Folio** is the system; each unit inside it is a **Case**—like a hardcover folder on your desk holding everything about one matter.
 
-A **Case** is a **flat, single-level folder** (no nested subdirectories). It can contain any number of files with completely free naming and formatting, with **three and only three First-Class Citizens**:
+Each **Case** consists of **minimal case metadata** (`title / archived / tags / updated_at`) plus a **flat, single-level folder** (no nested subdirectories). It can hold any number of files with free naming and formatting, while **three and only three First-Class Citizens** carry server-side guardrails:
 
-- **`Index`** (the cover): a one-page **final-state** overview and directory. Anyone opening the Case immediately sees the goal, current status, next steps, open questions, and material index—without digging through chat logs.
-- **`Golden Order`** (the human-intent ledger—named after the Golden Order in *Elden Ring*): strictly **append-only**. Records distilled, aligned human constraints, intent, and trade-offs with original quotes and provenance; never mutated in place.
-- **`History`** (the process ledger): strictly **append-only**. Records milestones, evolution, and superseded context in numbered chunks—acting as an audit trail so final-state documents stay lean and searchable when tracing why something changed.
+- **`index.md`** (the one-page cover): always holds the **final-state** overview and directory—goal, current status, next steps, open questions, and material index. Cannot be deleted, emits a soft warning above `8 KiB`, and uses the same uniform `Read / Write / Edit` tools as every other file.
+- **`golden-order.md`** (the human-intent ledger—named after the Golden Order in *Elden Ring*): strictly **append-only**. Records distilled, aligned human constraints, intent, and trade-offs with original quotes and provenance; never mutated in place—changes append a new entry with `supersedes`.
+- **`history.md`** (the process ledger): strictly **append-only**. Records milestones, evolution, and superseded context in numbered chunks—acting as an audit trail so final-state documents stay lean and searchable when tracing why something changed.
 
-All other free documents (research, designs, inventories, drafts) likewise maintain the **latest, most accurate final state** for their respective topics, read and written on demand without blocking one another.
+All other free documents (research, designs, inventories, drafts) likewise maintain the **latest, most accurate final state** for their respective topics, each with its own independent revision so writers never block one another.
 
 ## Four-Layer Architecture
 
-Folio is runtime-agnostic and organized cleanly into 4 layers:
+Folio is runtime-agnostic, storage-agnostic, and organized cleanly into 4 layers:
 
-1. **Philosophy Layer**: The problem framing (Case + `Index` / `Golden Order` / `History` as the three first-class citizens), design philosophy, and methodology—the invariant core and the only part the human needs to maintain long-term.
-2. **MCP (Semantic Layer)**: A thin semantic adapter for agents that encodes first-class rules directly into tool names and parameter shapes (e.g., separate `folio_add_golden_order` and `folio_append_history` tools so both ledgers stay append-only with distinct semantics).
-3. **Plugin (Skill)**: A lightweight plugin distributing core Skills (such as `ckpt`) and best practices that teach external agents how to use Folio well—dumping everything worth preserving into the Case on milestone or handoff (aligning human intent into `Golden Order`, logging history chunks, updating authoritative free docs, and refreshing the one-page `Index`).
-4. **Underlying Engine**: 5 minimal, general primitives (`list / search / read / write / append`) plus optimistic concurrency (CAS), version snapshots, and full-text search; completely storage-agnostic (SQLite, MongoDB, etc. are interchangeable).
+1. **Philosophy Layer**: Problem framing (Case + `index.md` / `golden-order.md` / `history.md` as the three first-class citizens), design philosophy, and methodology—the invariant core and the only part the human needs to maintain long-term.
+2. **Data Model & Write-Gate Contract**: Two minimal schemas (`Case` and `File`) plus 4 universal write-gate invariants (optimistic CAS, version snapshots, first-class protection, explicit archiving), completely decoupled from storage (local SQLite/files, hosted MongoDB/PostgreSQL, etc.), with multi-tenancy and auth separated as an optional deployment profile.
+3. **MCP Tool Layer**: 10 semantic tools tailored to LLM file ergonomics (3 read + 2 case metadata + 2 append-only ledgers + 3 uniform `Write / Edit / Delete`), encoding first-class rules directly into tool names and parameter shapes.
+4. **Plugin (Skill)**: A runtime-agnostic, lightweight Skill plugin distributing the core **`ckpt`** (Checkpoint / Handover) Skill and four daily habits—guiding agents to use Folio well without hooking into client execution loops.
 
-| Engine Primitive | Underlying Role | Semantic MCP Adaptation Example |
+| Group | MCP Tools | Summary |
 |---|---|---|
-| `list` | List Cases (by recency) or flat files inside a Case | Listing and recency filtering |
-| `search` | Full-text search across or within Cases (including `History`) | Line-numbered snippet lookup |
-| `read` | Read `Index`, `Golden Order`, `History`, or any file (line ranges / revisions) | Progressive disclosure |
-| `write` | Create a Case, update `Index`, write/edit free docs (with CAS) | e.g. `folio_update_index`, `folio_write_doc`, `folio_edit_doc` |
-| `append` | Append-only writes (auto-numbered, validates `supersedes`) | e.g. `folio_add_golden_order` and `folio_append_history` |
+| Read & Discover | `folio_list` / `folio_search` / `folio_read` | List Cases by recency, list flat files, line-numbered search, read `index.md` by default with line ranges |
+| Case Metadata | `folio_create_case` / `folio_update_case` | Create a Case (scaffolding the 3 first-class files), update `title / archived / tags` |
+| Append-Only Ledgers | `folio_add_golden_order` / `folio_append_history` | Append numbered entries to `golden-order.md` (with `supersedes`) and `history.md` respectively |
+| Uniform File Ops | `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` | Uniform read/write/edit for `index.md` and free docs (CAS + no-reread receipts); delete free docs only |
 
 ## Documentation
 
 - [PHILOSOPHY.en.md](./PHILOSOPHY.en.md) ([简体中文](./PHILOSOPHY.md)) — Philosophy layer: first principles, core model, and methodology
-- [spec/engine.en.md](./spec/engine.en.md) ([简体中文](./spec/engine.md)) — Underlying engine spec: data model, write-gate invariants, and 5 primitives (storage-agnostic)
-- [spec/mcp.en.md](./spec/mcp.en.md) ([简体中文](./spec/mcp.md)) — Semantic MCP spec: tool surface, error codes, and black-box conformance checklist
-- [spec/skill.en.md](./spec/skill.en.md) ([简体中文](./spec/skill.md)) — Plugin (Skill) contract: best-practice boundaries and 4 core habits
+- [spec/engine.en.md](./spec/engine.en.md) ([简体中文](./spec/engine.md)) — Data model & write-gate contract: Case/File schemas, 4 core invariants, and optional multi-tenant profile (storage-agnostic)
+- [spec/mcp.en.md](./spec/mcp.en.md) ([简体中文](./spec/mcp.md)) — MCP tool spec: 10 semantic tools, error codes, and black-box conformance checklist
+- [spec/skill.en.md](./spec/skill.en.md) ([简体中文](./spec/skill.md)) — Plugin (Skill) contract: core `ckpt` Skill and four daily habits
 - [adr/README.en.md](./adr/README.en.md) ([简体中文](./adr/README.md)) — Architecture Decision Records (ADRs): key trade-offs and rationale
