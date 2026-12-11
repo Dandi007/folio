@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, parse, resolve, sep } from "node:path";
 import { TokenAuth } from "./auth.js";
 import { migrateDocstoreExport, migrateDocstoreNdjsonFile, type DocstoreExportPayload } from "./migrate/docstore.js";
 import { SqliteFolioStore } from "./store/sqlite.js";
@@ -53,6 +53,35 @@ function reqFlag(flags: Record<string, string | boolean>, name: string): string 
     throw new Error(`Missing required flag --${name}`);
   }
   return v;
+}
+
+function assertNoSymlinkInPath(targetPath: string): boolean {
+  const abs = resolve(targetPath);
+  const { root } = parse(abs);
+  const rel = abs.slice(root.length);
+  const parts = rel.split(sep).filter(Boolean);
+
+  let current = root;
+  let leafExists = true;
+  for (let i = 0; i < parts.length; i++) {
+    current = join(current, parts[i]);
+    try {
+      const st = lstatSync(current);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing to export through symlink path component '${current}'`);
+      }
+      if (!st.isDirectory()) {
+        throw new Error(`Refusing to export through non-directory path component '${current}'`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+        leafExists = false;
+        break;
+      }
+      throw err;
+    }
+  }
+  return leafExists;
 }
 
 async function main() {
@@ -146,20 +175,10 @@ async function main() {
       if (!c) throw new Error(`Case ${tenant}/${caseId} not found`);
       const files = store.listFiles(tenant, caseId);
 
-      let outDirExists = false;
-      try {
-        const st = lstatSync(outDir);
-        if (st.isSymbolicLink() || !st.isDirectory()) {
-          throw new Error(`Refusing to export into non-directory or symlink path '${outDir}'`);
-        }
-        outDirExists = true;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
-          throw err;
-        }
-      }
+      const outDirExists = assertNoSymlinkInPath(outDir);
       if (!outDirExists) {
         mkdirSync(outDir, { recursive: true, mode: 0o700 });
+        assertNoSymlinkInPath(outDir);
       }
 
       const openFlags = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);

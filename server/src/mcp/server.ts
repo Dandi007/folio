@@ -239,6 +239,9 @@ function validateArgsAgainstSchema(toolName: string, rawArgs: unknown): Record<s
 
   const props = schema.properties ?? {};
   for (const [key, val] of Object.entries(args)) {
+    if (!(key in props)) {
+      throw new FolioError("INVALID_INPUT", `Unknown argument '${key}' for tool '${toolName}'`);
+    }
     if (val === undefined) continue;
     const prop = props[key];
     if (!prop || !prop.type) continue;
@@ -248,8 +251,23 @@ function validateArgsAgainstSchema(toolName: string, rawArgs: unknown): Record<s
       throw new FolioError("INVALID_INPUT", `Argument '${key}' must be a boolean`);
     } else if (prop.type === "integer" && (typeof val !== "number" || !Number.isInteger(val))) {
       throw new FolioError("INVALID_INPUT", `Argument '${key}' must be an integer`);
-    } else if (prop.type === "array" && !Array.isArray(val)) {
-      throw new FolioError("INVALID_INPUT", `Argument '${key}' must be an array`);
+    } else if (prop.type === "array") {
+      if (!Array.isArray(val)) {
+        throw new FolioError("INVALID_INPUT", `Argument '${key}' must be an array`);
+      }
+      if (key === "edits") {
+        for (let i = 0; i < val.length; i++) {
+          const item = val[i];
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            throw new FolioError("INVALID_INPUT", `edits[${i}] must be an object with 'old' and 'new'`);
+          }
+          for (const ek of Object.keys(item as Record<string, unknown>)) {
+            if (ek !== "old" && ek !== "new") {
+              throw new FolioError("INVALID_INPUT", `Unknown property '${ek}' in edits[${i}]`);
+            }
+          }
+        }
+      }
     }
   }
   return args;

@@ -220,13 +220,6 @@ export class SqliteFolioStore implements FolioStore {
         PRIMARY KEY (tenant, case_id, filename, revision)
       );
 
-      CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
-        body,
-        content='files',
-        content_rowid='rowid',
-        tokenize='trigram'
-      );
-
       CREATE TABLE IF NOT EXISTS tokens (
         id TEXT PRIMARY KEY,
         token_hash TEXT NOT NULL UNIQUE,
@@ -241,6 +234,30 @@ export class SqliteFolioStore implements FolioStore {
 
       CREATE INDEX IF NOT EXISTS idx_tokens_tenant ON tokens (tenant);
     `);
+
+    // Ensure external-content FTS5 schema; seamlessly upgrade legacy non-external-content tables
+    const ftsRow = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'files_fts'")
+      .get() as { sql?: string } | undefined;
+
+    const needsUpgrade = Boolean(ftsRow?.sql && !ftsRow.sql.includes("content='files'"));
+    if (needsUpgrade) {
+      this.db.exec("DROP TABLE files_fts;");
+    }
+
+    if (!ftsRow || needsUpgrade) {
+      this.db.exec(`
+        CREATE VIRTUAL TABLE files_fts USING fts5(
+          body,
+          content='files',
+          content_rowid='rowid',
+          tokenize='trigram'
+        );
+      `);
+      if (needsUpgrade) {
+        this.db.exec("INSERT INTO files_fts (rowid, body) SELECT rowid, body FROM files WHERE deleted = 0;");
+      }
+    }
   }
 
   close(): void {
@@ -281,6 +298,44 @@ export class SqliteFolioStore implements FolioStore {
         }
         throw err;
       }
+    }
+  }
+
+  async withWriteTxAsync<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.inTx) {
+      return fn();
+    }
+    const deadline = Date.now() + 5000;
+    let attempt = 0;
+    while (true) {
+      attempt += 1;
+      try {
+        this.db.exec("BEGIN IMMEDIATE");
+        this.inTx = true;
+        break;
+      } catch (err) {
+        const msg = String(err);
+        if ((msg.includes("SQLITE_BUSY") || msg.includes("database is locked")) && Date.now() < deadline) {
+          const delayMs = Math.min(100, 10 * attempt);
+          await new Promise((r) => setTimeout(r, delayMs));
+          continue;
+        }
+        throw err;
+      }
+    }
+    try {
+      const result = await fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // ignore rollback failure if connection already rolled back
+      }
+      throw err;
+    } finally {
+      this.inTx = false;
     }
   }
 
@@ -423,8 +478,9 @@ export class SqliteFolioStore implements FolioStore {
     return rows.map(toFile);
   }
 
-  upsertFileAndSnapshot(file: FileRecord, opts?: { skipFts?: boolean }): void {
+  upsertFileAndSnapshot(file: FileRecord, opts?: { skipFts?: boolean; overwriteCreateMeta?: boolean }): void {
     const skipFts = Boolean(opts?.skipFts);
+    const overwriteCreateMeta = Boolean(opts?.overwriteCreateMeta);
     let prev: { rowid: number; body: string; deleted: number } | undefined;
     if (!skipFts) {
       prev = this.db
@@ -433,6 +489,13 @@ export class SqliteFolioStore implements FolioStore {
         | { rowid: number; body: string; deleted: number }
         | undefined;
     }
+
+    const createAtExpr = overwriteCreateMeta
+      ? "excluded.created_at"
+      : "CASE WHEN files.deleted = 1 THEN excluded.created_at ELSE files.created_at END";
+    const createByExpr = overwriteCreateMeta
+      ? "excluded.created_by"
+      : "CASE WHEN files.deleted = 1 THEN excluded.created_by ELSE files.created_by END";
 
     const row = this.db
       .prepare(
@@ -447,8 +510,8 @@ export class SqliteFolioStore implements FolioStore {
            bytes = excluded.bytes,
            deleted = excluded.deleted,
            next_entry_no = excluded.next_entry_no,
-           created_at = CASE WHEN files.deleted = 1 THEN excluded.created_at ELSE files.created_at END,
-           created_by = CASE WHEN files.deleted = 1 THEN excluded.created_by ELSE files.created_by END,
+           created_at = ${createAtExpr},
+           created_by = ${createByExpr},
            updated_at = excluded.updated_at,
            updated_by = excluded.updated_by
          RETURNING rowid`,
