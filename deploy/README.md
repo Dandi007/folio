@@ -9,9 +9,11 @@ cp deploy/.env.example deploy/.env
 # 按需修改 deploy/.env（建议将 FOLIO_DATA_DIR 设为宿主机绝对路径；若保持默认 ./data，Compose 会解析为 deploy/data）
 set -a && source deploy/.env && set +a
 
-# 注意：容器镜像以 UID 1000（node 用户）运行；如宿主机 UID 非 1000，请确保数据目录对 UID 1000 可写
+# 计算与 docker compose 完全一致的宿主机数据目录
 DATA_HOST_DIR="${FOLIO_DATA_DIR:-./data}"
 [[ "${DATA_HOST_DIR}" = /* ]] || DATA_HOST_DIR="deploy/${DATA_HOST_DIR#./}"
+
+# 注意：容器镜像以 UID 1000（node 用户）运行；如宿主机 UID 非 1000，请确保 DATA_HOST_DIR 对 UID 1000 可写
 mkdir -m 0700 -p "${DATA_HOST_DIR}"
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --build
 curl -fsS "http://${FOLIO_BIND_ADDR:-127.0.0.1}:${FOLIO_LISTEN_PORT:-5630}/healthz"
@@ -43,7 +45,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T folio node 
 
 ## 3. SQLite 在线热备与索引重建
 
-SQLite 运行在 `WAL` + `synchronous=FULL` 模式。热备请使用 SQLite 在线 `VACUUM INTO`（勿直接 `cp` 正在写入的 `.db` 遗漏 `-wal`）；目标文件名带完整 UTC 时间戳，同一天可安全执行多次：
+SQLite 运行在 `WAL` + `synchronous=FULL` 模式。热备请使用 SQLite 在线 `VACUUM INTO`（勿直接 `cp` 正在写入的 `.db` 遗漏 `-wal`）；目标文件名带精确到毫秒的 UTC 时间戳，同一天可安全执行多次：
 
 ```bash
 # 在线热备（原子一致性快照，每次生成唯一文件名）
@@ -63,47 +65,72 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T folio node 
 
 ---
 
-## 4. 从现有 `docstore` 迁移到 Folio（含 Offline Holdout 字节级门禁）
+## 4. 从现有 `docstore` 迁移到 Folio（含 Offline Holdout 逐文件字节级门禁）
+
+> **安全边界**：所有生产数据快照与演练临时文件一律存放在**仓库外私有目录**（如 `${HOME}/.local/share/folio-migration`，权限 `0700`），严禁写入 Git 工作树内，符合 [spec/testing.md](../spec/testing.md) §3.3 Offline Holdout 规范。
 
 ### 第 1 步：只读私密导出现网 `docstore` WF 数据
 ```bash
-# 严格只读（仅执行 .find() 游标）、umask 077 原子落盘（0600 权限，失败不破坏旧快照），空库自动报错退出
-mkdir -m 0700 -p deploy/backups
+# 严格只读（仅执行 .find() 游标）、umask 077 + mktemp 原子落盘（0600 权限，失败不破坏旧快照），空库自动报错退出
+FOLIO_BACKUP_DIR="${HOME}/.local/share/folio-migration"
+mkdir -m 0700 -p "${FOLIO_BACKUP_DIR}" && chmod 0700 "${FOLIO_BACKUP_DIR}"
+
 MONGO_CONTAINER=<docstore-mongo-container> DOCSTORE_DB=docstore \
-  bash deploy/export-docstore.sh deploy/backups/docstore-live-export.ndjson
+  bash deploy/export-docstore.sh "${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson"
 ```
 
-### 第 2 步：Offline Holdout 隔离演练与全量 SHA-256 校验（上线前必过）
-使用当前宿主机 UID（`--user "$(id -u):$(id -g)"`）在断网隔离容器与临时空库上跑 `--dry-run`、全量导入及逐租户逐文件 SHA-256 校验（不影响生产）：
+### 第 2 步：Offline Holdout 隔离演练与逐文件 SHA-256 校验（上线前必过）
+使用当前宿主机 UID（`--user "$(id -u):$(id -g)"`）在断网隔离容器与仓库外临时空库上跑 `--dry-run`、全量导入及双向租户/Case/逐文件名 SHA-256 与历史时间戳校验：
 ```bash
-TMP_HOLD="$(mktemp -d "${PWD}/deploy/backups/holdout-XXXXXX")"
+TMP_HOLD="$(mktemp -d "${FOLIO_BACKUP_DIR}/holdout-XXXXXX")"
 chmod 0700 "${TMP_HOLD}"
 
 docker run --rm --network=none --user "$(id -u):$(id -g)" \
   -v "${TMP_HOLD}:/work" \
-  -v "${PWD}/deploy/backups/docstore-live-export.ndjson:/work/export.ndjson:ro" \
+  -v "${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson:/work/export.ndjson:ro" \
   folio-server:latest \
   node dist/cli.js migrate-docstore --db /work/folio.db --input /work/export.ndjson --dry-run --json > "${TMP_HOLD}/dryrun.json"
 
 docker run --rm --network=none --user "$(id -u):$(id -g)" \
   -v "${TMP_HOLD}:/work" \
-  -v "${PWD}/deploy/backups/docstore-live-export.ndjson:/work/export.ndjson:ro" \
+  -v "${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson:/work/export.ndjson:ro" \
   folio-server:latest \
   node dist/cli.js migrate-docstore --db /work/folio.db --input /work/export.ndjson --json > "${TMP_HOLD}/report.json"
 
-# 必过门禁：逐租户校验 Case 数、wf-* ID、status->archived、历史 updated_at 与 100% 封面/材料 SHA-256（任意差异即非零退出）
-bash deploy/verify-migration.sh deploy/backups/docstore-live-export.ndjson "${TMP_HOLD}/folio.db" folio-server:latest
+# 必过门禁：双向核对租户/Case 集合、每份文件的精确文件名、SHA-256 与历史 updated_at（若源库有已软删父目录遗留的孤儿 doc，核查后可加 ALLOW_ORPHAN_DOCS=1）
+bash deploy/verify-migration.sh "${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson" "${TMP_HOLD}/folio.db" folio-server:latest
 
 # 演练完成后清理临时目录
 rm -rf "${TMP_HOLD}"
 ```
 
-### 第 3 步：新建库验证后再原子切流（严禁向半成品库直接重试）
-> **中断恢复原则**：流式 NDJSON 导入会先分批提交 Case 再写入材料。若导入中途因主机重启/OOM 中断，**绝不要直接对半成品库重跑 `migrate-docstore`**（否则已有 Case 会被跳过而漏导其未写入的材料）；必须删除半成品新库（或回退到导入前快照）后从干净空库重新导入，经 `verify-migration.sh` 100% 通过后再切流。
+### 第 3 步：同文件系统新建暂存库校验后原子切流
+> 流式 NDJSON 导入在单一 SQLite 事务内原子提交（中途失败自动整体回滚）。生产切流仍建议在 `${DATA_HOST_DIR}` 同文件系统内先构建并校验新库，通过后再原子替换 `folio.db`。
 
-1. 暂停向旧 `docstore` 的 WF 写入（短切流窗口），再执行一次第 1 步导出拿到最终全量快照；
-2. 参照第 2 步将最终快照导入一份**全新暂存库** `deploy/backups/folio-cutover.db`，并跑 `bash deploy/verify-migration.sh` 确认 `error_count: 0`；
-3. 若 Folio 生产容器已在运行，先执行在线热备后 `docker compose --env-file deploy/.env -f deploy/compose.yaml stop folio`；
-4. 将校验通过的 `folio-cutover.db` 原子移入 `${FOLIO_DATA_DIR}/folio.db`（并清理旧 `-wal`/`-shm`，确保属主 UID 1000 可读写），启动容器并签发个人 / Raft 各席 Token；
-5. 切换客户端（T3 Code / Claude Code / Codex / Raft）MCP 配置指向 Folio `/mcp` 并安装 `plugin/skills/ckpt`；
-6. 旧 `docstore` 的 `wf` 切为只读保留观察期（Wiki 与 Memory Card 不受影响），切流稳定后妥善归档或安全删除 `deploy/backups/docstore-live-export.ndjson`。
+```bash
+# 1) 加载配置并计算与 Compose 完全一致的宿主机数据目录
+set -a && source deploy/.env && set +a
+DATA_HOST_DIR="${FOLIO_DATA_DIR:-./data}"
+[[ "${DATA_HOST_DIR}" = /* ]] || DATA_HOST_DIR="deploy/${DATA_HOST_DIR#./}"
+mkdir -m 0700 -p "${DATA_HOST_DIR}"
+
+# 2) 暂停旧 docstore WF 写入后执行一次第 1 步导出拿到最终快照，并在 DATA_HOST_DIR 同文件系统内导入全新暂存库
+rm -f "${DATA_HOST_DIR}/folio-cutover.db" "${DATA_HOST_DIR}/folio-cutover.db-wal" "${DATA_HOST_DIR}/folio-cutover.db-shm"
+docker run --rm --network=none --user "$(id -u):$(id -g)" \
+  -v "$(realpath "${DATA_HOST_DIR}"):/work" \
+  -v "${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson:/work/export.ndjson:ro" \
+  folio-server:latest \
+  node dist/cli.js migrate-docstore --db /work/folio-cutover.db --input /work/export.ndjson --json > "${FOLIO_BACKUP_DIR}/cutover-report.json"
+
+# 3) 跑字节级切流门禁确认 error_count: 0
+bash deploy/verify-migration.sh "${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson" "${DATA_HOST_DIR}/folio-cutover.db" folio-server:latest
+
+# 4) 如生产容器已在运行，先做在线热备再停服，同文件系统原子替换 folio.db 后拉起
+docker compose --env-file deploy/.env -f deploy/compose.yaml stop folio
+rm -f "${DATA_HOST_DIR}/folio.db-wal" "${DATA_HOST_DIR}/folio.db-shm"
+mv -f "${DATA_HOST_DIR}/folio-cutover.db" "${DATA_HOST_DIR}/folio.db"
+docker compose --env-file deploy/.env -f deploy/compose.yaml up -d folio
+```
+
+5. 签发个人 / Raft 各席 Token，切换客户端（T3 Code / Claude Code / Codex / Raft）MCP 配置指向 Folio `/mcp` 并安装 `plugin/skills/ckpt`；
+6. 旧 `docstore` 的 `wf` 切为只读保留观察期（Wiki 与 Memory Card 不受影响），切流稳定后安全删除 `${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson`。
