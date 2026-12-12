@@ -310,8 +310,8 @@ run_migrate() {
   '
 
   local tok_personal_json tok_company_json tok_personal tok_company
-  tok_personal_json="$(issue_token "${proj}" --tenant personal --actor user:qinglin --scope write --label e2e-mig-personal)"
-  tok_company_json="$(issue_token "${proj}" --tenant company-team --actor raft:company-lead --scope write --label e2e-mig-company)"
+  tok_personal_json="$(issue_token "${proj}" --tenant personal --actor user:alice --scope write --label e2e-mig-personal)"
+  tok_company_json="$(issue_token "${proj}" --tenant company-team --actor agent:team-lead --scope write --label e2e-mig-company)"
   tok_personal="$(json_field "${tok_personal_json}" token)"
   tok_company="$(json_field "${tok_company_json}" token)"
 

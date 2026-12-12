@@ -2,7 +2,7 @@
 
 # Folio Skill Plugin
 
-面向所有支持 MCP 与 Agent Skills 的客户端（Claude Code、Codex、Antigravity / T3 Code、OpenCode、Raft 等）的轻量、Runtime 无关 Skill 插件，严格遵循 [spec/skill.md](../spec/skill.md)。
+面向所有支持 MCP 与 Agent Skills 的客户端（Claude Code、Codex、OpenCode 及各类多 Agent 编排客户端等）的轻量、Runtime 无关 Skill 插件，严格遵循 [spec/skill.md](../spec/skill.md)。
 
 ## 包含内容
 
@@ -18,7 +18,7 @@
 
 ### 2. 配置 Folio MCP Server
 
-**多租户 HTTP 模式（推荐团队 / 跨机 / Raft 使用）**：
+**多租户 HTTP 模式（推荐团队 / 跨机 / 多 Agent 协作使用）**：
 
 ```json
 {

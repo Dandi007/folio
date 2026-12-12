@@ -28,7 +28,7 @@ One fact belongs to one primary home. Cross-reference by ID (`m-*` / `c-*`) inst
 
 Call `folio_create_case` with:
 - `kind`: `"memory"`
-- `title`: concise lowercase kebab-case slug (e.g., `nuc-proxy-access`, `folio-service-topology`)
+- `title`: concise lowercase kebab-case slug (e.g., `api-gateway-endpoints`, `folio-service-topology`)
 - `description`: crisp one-line summary (shown in `SessionStart` `<memory-index>` when pinned and in `folio_list`)
 - `pinned`: `true` **only** for the rare ~10 facts every session must know; default `false`
 - `tags`: include one type tag (`type:user`, `type:feedback`, `type:project`, `type:reference`, or `type:incident`) plus 1–4 domain tags
