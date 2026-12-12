@@ -31,7 +31,7 @@ Folio is runtime-agnostic, storage-agnostic, and organized cleanly into 4 layers
 1. **Philosophy Layer**: Problem framing (Case + `index.md` / `golden-order.md` / `history.md` as the three first-class citizens), design philosophy, and methodology—the invariant core and the only part the human needs to maintain long-term.
 2. **Data Model & Write-Gate Contract**: Two minimal schemas (`Case` and `File`) plus 4 universal write-gate invariants (optimistic CAS, version snapshots, first-class protection, explicit archiving), completely decoupled from storage (local SQLite/files, hosted MongoDB/PostgreSQL, etc.), with multi-tenancy and auth separated as an optional deployment profile.
 3. **MCP Tool Layer**: 10 semantic tools tailored to LLM file ergonomics (3 read + 2 case metadata + 2 append-only ledgers + 3 uniform `Write / Edit / Delete`), encoding first-class rules directly into tool names and parameter shapes.
-4. **Plugin (Skill)**: A runtime-agnostic, lightweight Skill plugin distributing the core **`ckpt`** (Checkpoint / Handover) Skill and four daily habits—guiding agents to use Folio well without hooking into client execution loops.
+4. **Plugin (Skill)**: A runtime-agnostic, lightweight Skill plugin distributing three orthogonal Skills—**`ckpt`** (write/handover/close), **`report`** (read-only resume/status brief), and **`curate`** (slim/merge/archive hygiene)—guiding agents to use Folio well without hooking into client execution loops.
 
 | Group | MCP Tools | Summary |
 |---|---|---|
@@ -45,6 +45,6 @@ Folio is runtime-agnostic, storage-agnostic, and organized cleanly into 4 layers
 - [PHILOSOPHY.en.md](./PHILOSOPHY.en.md) ([简体中文](./PHILOSOPHY.md)) — Philosophy layer: first principles, core model, and methodology
 - [spec/engine.en.md](./spec/engine.en.md) ([简体中文](./spec/engine.md)) — Data model & write-gate contract: Case/File schemas, 4 core invariants, and optional multi-tenant profile (storage-agnostic)
 - [spec/mcp.en.md](./spec/mcp.en.md) ([简体中文](./spec/mcp.md)) — MCP tool spec: 10 semantic tools, error codes, and black-box conformance checklist
-- [spec/skill.en.md](./spec/skill.en.md) ([简体中文](./spec/skill.md)) — Plugin (Skill) contract: core `ckpt` Skill and four daily habits
+- [spec/skill.en.md](./spec/skill.en.md) ([简体中文](./spec/skill.md)) — Plugin (Skill) contract: orthogonal `ckpt` / `report` / `curate` Skills and daily habits
 - [spec/testing.en.md](./spec/testing.en.md) ([简体中文](./spec/testing.md)) — End-to-end testing & verification spec: pure-Docker black-box E2E, stateful model-based testing, and tiered gates
 - [adr/README.en.md](./adr/README.en.md) ([简体中文](./adr/README.md)) — Architecture Decision Records (ADRs): key trade-offs and rationale

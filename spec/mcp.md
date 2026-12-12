@@ -13,7 +13,7 @@
 
 1. **`folio_list`**
    - 入参：`case_id?`、`updated_since?`（ISO 8601 时间下限）、`tag?`、`include_archived?`（默认 `false`）、`limit?`、`cursor?`
-   - 行为：未传 `case_id` 时按 `updated_at` 倒序列出未归档 Case（返回轻量元数据）；传 `case_id` 时一次列出该 Case 的全部平铺文件清单（含 `index.md`、`golden-order.md`、`history.md` 及所有自由文件的 `revision`、`lines`、`bytes`、`updated_at`）。
+   - 行为：未传 `case_id` 时按 `updated_at` 倒序列出未归档 Case（返回轻量元数据）；传 `case_id` 时一次返回该 Case 的完整元数据（`case`：`id / title / archived / tags / revision / created_at / updated_at / created_by / updated_by`）以及全部平铺文件清单（含 `index.md`、`golden-order.md`、`history.md` 及所有自由文件的 `revision`、`lines`、`bytes`、`updated_at`）。
 2. **`folio_search`**
    - 入参：`q`（必填）、`case_id?`、`include_archived?`（默认 `false`）、`limit?`
    - 行为：跨 Case 或限定单 Case 全文检索（覆盖 `index.md`、自由文件与两本底账），返回轻量命中（含 `case_id`、`filename`、**命中行号 `line`**、`snippet`、`revision`、`lines`、`bytes`），便于直接局部读取或编辑。
@@ -70,7 +70,7 @@
 | 错误码 | 触发场景 | Agent 自纠建议 |
 |---|---|---|
 | `NOT_FOUND` | Case、文件或指定 `at_revision` 不存在 | 用 `folio_list` 核对 `case_id` 或 `filename` |
-| `REVISION_CONFLICT` | `expected_revision` 与当前版本不匹配 | 先 `folio_read`（或 `folio_list` 查 Case 元数据）拿最新 `revision`，合并并发改动后重试 |
+| `REVISION_CONFLICT` | `expected_revision` 与当前版本不匹配 | 先 `folio_read`（或 `folio_list(case_id)` 查 Case 元数据）拿最新 `revision`，合并并发改动后重试 |
 | `APPEND_ONLY` | 试图用 `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` 改删 `golden-order.md` 或 `history.md` | 分别改用 `folio_add_golden_order` / `folio_append_history` 追加新条目 |
 | `PROTECTED_FILE` | 试图用 `folio_delete_doc` 删除 `index.md` | `index.md` 不可删除；需要改写请用 `folio_write_doc` 或 `folio_edit_doc` |
 | `SUPERSEDES_NOT_FOUND` | `folio_add_golden_order` 的 `supersedes` 引用了不存在的 `#n` 编号 | 先读 `golden-order.md` 核对已有条目编号 |

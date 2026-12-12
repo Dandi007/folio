@@ -65,7 +65,21 @@ export class FolioService {
         updated_at: f.updated_at,
         updated_by: f.updated_by,
       }));
-      return { case_id: c.id, files };
+      return {
+        case_id: c.id,
+        case: {
+          id: c.id,
+          title: c.title,
+          archived: c.archived,
+          tags: c.tags,
+          revision: c.revision,
+          created_at: c.created_at,
+          updated_at: c.updated_at,
+          created_by: c.created_by,
+          updated_by: c.updated_by,
+        },
+        files,
+      };
     }
 
     if (params.include_archived !== undefined && typeof params.include_archived !== "boolean") {

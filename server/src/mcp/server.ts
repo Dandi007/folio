@@ -7,7 +7,7 @@ const READ_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "folio_list",
     description:
-      "List non-archived Cases sorted by updated_at descending (when case_id is omitted), or list all flat files inside a Case (including index.md, golden-order.md, history.md, and free docs).",
+      "List non-archived Cases sorted by updated_at descending (when case_id is omitted), or return Case metadata alongside all flat files inside a Case (including index.md, golden-order.md, history.md, and free docs).",
     inputSchema: {
       type: "object",
       properties: {

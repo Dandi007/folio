@@ -39,10 +39,33 @@ describe("01. Case & File Lifecycle CRUD (black-box E2E)", () => {
     expect(created.revision).toBe(1);
     expect([...created.tags].sort()).toEqual(["backend", "folio", "mcp"]);
 
-    // List files inside Case: must contain exactly the 3 first-class files
+    // List files inside Case: must contain Case metadata and exactly the 3 first-class files
     const listed = await client.callOk<{
+      case_id: string;
+      case: {
+        id: string;
+        title: string;
+        archived: boolean;
+        tags: string[];
+        revision: number;
+        created_at: string;
+        updated_at: string;
+        created_by: string;
+        updated_by: string;
+      };
       files: Array<{ filename: string; revision: number; lines: number; bytes: number; updated_at: string }>;
     }>("folio_list", { case_id: created.id });
+
+    expect(listed.case_id).toBe(created.id);
+    expect(listed.case.id).toBe(created.id);
+    expect(listed.case.title).toBe(title);
+    expect(listed.case.archived).toBe(false);
+    expect(listed.case.revision).toBe(1);
+    expect([...listed.case.tags].sort()).toEqual(["backend", "folio", "mcp"]);
+    expect(listed.case.created_at).toBe(created.created_at);
+    expect(listed.case.updated_at).toBe(created.updated_at);
+    expect(listed.case.created_by).toBeTruthy();
+    expect(listed.case.updated_by).toBeTruthy();
 
     const names = listed.files.map((f) => f.filename).sort();
     expect(names).toEqual(["golden-order.md", "history.md", "index.md"]);
@@ -68,12 +91,39 @@ describe("01. Case & File Lifecycle CRUD (black-box E2E)", () => {
       revision: number;
     }>("folio_update_case", {
       case_id: created.id,
-      expected_revision: 1,
+      expected_revision: listed.case.revision,
       title: `${title} (renamed)`,
       tags: ["Renamed", "RENAMED"],
     });
     expect(updatedCase.revision).toBe(2);
     expect(updatedCase.tags).toEqual(["renamed"]);
+
+    // folio_list(case_id) reflects updated Case metadata directly (even after archiving)
+    const archivedCase = await client.callOk<{
+      revision: number;
+      archived: boolean;
+    }>("folio_update_case", {
+      case_id: created.id,
+      expected_revision: updatedCase.revision,
+      archived: true,
+    });
+    expect(archivedCase.revision).toBe(3);
+    expect(archivedCase.archived).toBe(true);
+
+    const listedAfterUpdate = await client.callOk<{
+      case: {
+        id: string;
+        title: string;
+        archived: boolean;
+        tags: string[];
+        revision: number;
+      };
+    }>("folio_list", { case_id: created.id });
+    expect(listedAfterUpdate.case.id).toBe(created.id);
+    expect(listedAfterUpdate.case.title).toBe(`${title} (renamed)`);
+    expect(listedAfterUpdate.case.archived).toBe(true);
+    expect(listedAfterUpdate.case.tags).toEqual(["renamed"]);
+    expect(listedAfterUpdate.case.revision).toBe(3);
 
     const indexAfterMetaUpdate = await client.callOk<{ revision: number }>("folio_read", {
       case_id: created.id,
@@ -87,7 +137,7 @@ describe("01. Case & File Lifecycle CRUD (black-box E2E)", () => {
       title: "stale title",
     });
     expect(staleErr.code).toBe("REVISION_CONFLICT");
-    expect(extractCurrentRevision(staleErr)).toBe(2);
+    expect(extractCurrentRevision(staleErr)).toBe(3);
   });
 
   it("supports write, chained no-reread edits, atomic multi-edit rollback, and EDIT_AMBIGUOUS line numbers", async () => {

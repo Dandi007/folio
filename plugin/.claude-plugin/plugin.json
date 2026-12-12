@@ -1,7 +1,7 @@
 {
   "name": "folio",
-  "version": "1.0.0",
-  "description": "Folio MCP server and core ckpt / handover skill for multi-tenant Case workspaces.",
+  "version": "1.1.0",
+  "description": "Folio MCP server and orthogonal Skill suite (ckpt, report, curate) for multi-tenant Case workspaces.",
   "author": {
     "name": "Dandi007"
   },

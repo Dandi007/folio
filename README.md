@@ -31,7 +31,7 @@ Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 和存储�
 1. **哲学层**：核心问题定义（Case + `index.md` / `golden-order.md` / `history.md` 三个一等公民）、设计哲学与协作方法论——这是不变的内核，也是人类唯一需要长期维护的部分。
 2. **数据模型与写门契约**：`Case` 与 `File` 两张极简结构 + 4 条核心写门不变量（乐观锁 CAS、版本快照、一等公民保护、显式归档），存储底座完全可替换（本地 SQLite / 目录、团队 MongoDB / PostgreSQL 等）；多租户与鉴权作为可选部署扩展解耦。
 3. **MCP 工具层**：面向 Agent 暴露 10 个语义明确的工具（3 读 + 2 Case 元数据 + 2 只追加底账 + 3 统一文件 `Write / Edit / Delete`），贴合大模型原生文件直觉，把一等公民规则直接编码进工具名与参数形状。
-4. **Plugin（Skill）**：Runtime 无关的轻量 Skill 分发，核心提供 **`ckpt`**（Checkpoint / Handover）与四条日常纪律，教外部 Agent 把 Folio 用好，不介入客户端执行循环。
+4. **Plugin（Skill）**：Runtime 无关的轻量 Skill 分发，提供三枚正交核心 Skill——**`ckpt`**（写/交接/收官归档）、**`report`**（纯只读接手与现状汇报）、**`curate`**（瘦身/合并/清理治理）——教外部 Agent 把 Folio 用好，不介入客户端执行循环。
 
 | 能力分组 | MCP 工具 | 职责摘要 |
 |---|---|---|
@@ -45,6 +45,6 @@ Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 和存储�
 - [PHILOSOPHY.md](./PHILOSOPHY.md)（[English](./PHILOSOPHY.en.md)）— 哲学层：第一性原理、核心模型与方法论
 - [spec/engine.md](./spec/engine.md)（[English](./spec/engine.en.md)）— 数据模型与写门契约：Case/File 模型、4 条核心不变量与可选多租户扩展（存储无关）
 - [spec/mcp.md](./spec/mcp.md)（[English](./spec/mcp.en.md)）— MCP 工具规范：10 个语义工具、错误码与黑盒一致性清单
-- [spec/skill.md](./spec/skill.md)（[English](./spec/skill.en.md)）— Plugin（Skill）契约：核心 `ckpt` Skill 与四条日常纪律
+- [spec/skill.md](./spec/skill.md)（[English](./spec/skill.en.md)）— Plugin（Skill）契约：`ckpt` / `report` / `curate` 三件套 Skill 与日常纪律
 - [spec/testing.md](./spec/testing.md)（[English](./spec/testing.en.md)）— 端到端测试与验收规范：纯 Docker 黑盒 E2E、状态机模型对照与分层防线
 - [adr/README.md](./adr/README.md)（[English](./adr/README.en.md)）— 架构决策记录（ADR）：关键取舍与背后原因
