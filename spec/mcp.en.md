@@ -13,7 +13,7 @@
 
 1. **`folio_list`**
    - Input: `case_id?`, `updated_since?` (ISO 8601 lower bound), `tag?`, `include_archived?` (default `false`), `limit?`, `cursor?`
-   - Behavior: Without `case_id`, lists non-archived Cases sorted by `updated_at` descending (lightweight metadata only). With `case_id`, lists all flat files in that Case in one shot (including `index.md`, `golden-order.md`, `history.md`, and all free docs with `revision`, `lines`, `bytes`, `updated_at`).
+   - Behavior: Without `case_id`, lists non-archived Cases sorted by `updated_at` descending (lightweight metadata only). With `case_id`, returns that Case's metadata (`case`: `id / title / archived / tags / revision / created_at / updated_at / created_by / updated_by`) alongside all flat files in one shot (including `index.md`, `golden-order.md`, `history.md`, and all free docs with `revision`, `lines`, `bytes`, `updated_at`).
 2. **`folio_search`**
    - Input: `q` (required), `case_id?`, `include_archived?` (default `false`), `limit?`
    - Behavior: Full-text search across Cases or scoped to one Case (covering `index.md`, free docs, and both ledgers), returning lightweight hits with `case_id`, `filename`, **matching `line` number**, `snippet`, `revision`, `lines`, and `bytes`.
@@ -70,7 +70,7 @@ Business errors return standard MCP tool errors (`isError: true`) with a structu
 | Error Code | Trigger | Agent Self-Correction |
 |---|---|---|
 | `NOT_FOUND` | Case, file, or `at_revision` does not exist | Verify `case_id` or `filename` via `folio_list` |
-| `REVISION_CONFLICT` | `expected_revision` does not match current revision | Re-read via `folio_read` (or `folio_list` for Case metadata), merge concurrent changes, and retry |
+| `REVISION_CONFLICT` | `expected_revision` does not match current revision | Re-read via `folio_read` (or `folio_list(case_id)` for Case metadata), merge concurrent changes, and retry |
 | `APPEND_ONLY` | Attempting `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` on `golden-order.md` or `history.md` | Use `folio_add_golden_order` or `folio_append_history` instead |
 | `PROTECTED_FILE` | Attempting `folio_delete_doc` on `index.md` | `index.md` cannot be deleted; update it with `folio_write_doc` or `folio_edit_doc` |
 | `SUPERSEDES_NOT_FOUND` | `supersedes` in `folio_add_golden_order` references a nonexistent `#n` | Read `golden-order.md` to confirm existing entry numbers |
