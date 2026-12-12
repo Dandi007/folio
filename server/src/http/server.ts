@@ -57,7 +57,9 @@ export function createFolioHttpServer(opts: HttpServerOptions): HttpServer {
         return;
       }
 
-      if (url.pathname !== "/mcp") {
+      const isMemoryIndexJson = url.pathname === "/v1/memory/index";
+      const isMemoryIndexMd = url.pathname === "/v1/memory/index.md";
+      if (url.pathname !== "/mcp" && !isMemoryIndexJson && !isMemoryIndexMd) {
         sendJson(res, 404, { error: "NOT_FOUND", message: "Route not found" });
         return;
       }
@@ -73,6 +75,21 @@ export function createFolioHttpServer(opts: HttpServerOptions): HttpServer {
         actor = resolved;
       } else {
         actor = fallbackActor;
+      }
+
+      if (isMemoryIndexJson || isMemoryIndexMd) {
+        if (req.method !== "GET") {
+          sendJson(res, 405, { error: "METHOD_NOT_ALLOWED", message: `Use GET ${url.pathname}` });
+          return;
+        }
+        const idx = opts.service.getMemoryIndex(actor);
+        if (isMemoryIndexMd) {
+          res.writeHead(200, { "content-type": "text/markdown; charset=utf-8" });
+          res.end(`${idx.markdown}\n`);
+          return;
+        }
+        sendJson(res, 200, idx.hook_payload);
+        return;
       }
 
       if (req.method === "GET" || req.method === "DELETE") {

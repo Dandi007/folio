@@ -43,6 +43,8 @@ export class FolioError extends Error {
 }
 
 export type TokenScope = "read" | "write";
+export type CaseKind = "case" | "memory";
+export type CaseKindFilter = CaseKind | "all";
 
 export interface ActorContext {
   tenant: string;
@@ -53,7 +55,10 @@ export interface ActorContext {
 export interface CaseRecord {
   id: string;
   tenant: string;
+  kind: CaseKind;
   title: string;
+  description: string;
+  pinned: boolean;
   archived: boolean;
   tags: string[];
   revision: number;
@@ -107,6 +112,7 @@ export interface TokenRecord {
 
 export interface SearchHit {
   case_id: string;
+  kind: CaseKind;
   filename: string;
   line: number;
   snippet: string;

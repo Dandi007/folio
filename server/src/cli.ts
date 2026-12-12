@@ -3,8 +3,9 @@ import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, rea
 import { join, parse, resolve, sep } from "node:path";
 import { TokenAuth } from "./auth.js";
 import { migrateDocstoreExport, migrateDocstoreNdjsonFile, type DocstoreExportPayload } from "./migrate/docstore.js";
+import { migrateMemoryNdjsonFile } from "./migrate/memory.js";
 import { SqliteFolioStore } from "./store/sqlite.js";
-import type { TokenScope } from "./types.js";
+import type { CaseKindFilter, TokenScope } from "./types.js";
 
 function isNdjsonFile(filePath: string): boolean {
   if (filePath.endsWith(".ndjson") || filePath.endsWith(".jsonl")) return true;
@@ -143,6 +144,14 @@ async function main() {
       return;
     }
 
+    if (cmd === "migrate-memory") {
+      const inputPath = reqFlag(flags, "input");
+      const dryRun = Boolean(flags["dry-run"]);
+      const report = await migrateMemoryNdjsonFile(store, inputPath, { dryRun });
+      console.log(asJson ? JSON.stringify(report) : JSON.stringify(report, null, 2));
+      return;
+    }
+
     if (cmd === "rebuild-index") {
       const indexedFiles = store.rebuildSearchIndex();
       console.log(asJson ? JSON.stringify({ ok: true, indexed_files: indexedFiles }) : `Rebuilt FTS index for ${indexedFiles} files`);
@@ -151,9 +160,14 @@ async function main() {
 
     if (cmd === "case" && sub === "list") {
       const tenant = typeof flags["tenant"] === "string" ? flags["tenant"] : "local";
+      const kind = (typeof flags["kind"] === "string" ? flags["kind"] : "case") as CaseKindFilter;
       const includeArchived = Boolean(flags["include-archived"]);
-      const res = store.listCases({ tenant, include_archived: includeArchived, limit: 200 });
-      console.log(asJson ? JSON.stringify(res) : res.cases.map((c) => `${c.id}\t${c.archived ? "archived" : "active"}\t${c.updated_at}\t${c.title}`).join("\n"));
+      const res = store.listCases({ tenant, kind, include_archived: includeArchived, limit: 200 });
+      console.log(
+        asJson
+          ? JSON.stringify(res)
+          : res.cases.map((c) => `${c.id}\t${c.kind}\t${c.archived ? "archived" : "active"}\t${c.updated_at}\t${c.title}`).join("\n"),
+      );
       return;
     }
 
@@ -197,7 +211,7 @@ async function main() {
     }
 
     throw new Error(
-      "Usage: folio-cli <token issue|token revoke|token list|migrate-docstore|rebuild-index|case list|case show|case export> [flags]",
+      "Usage: folio-cli <token issue|token revoke|token list|migrate-docstore|migrate-memory|rebuild-index|case list|case show|case export> [flags]",
     );
   } finally {
     store.close();

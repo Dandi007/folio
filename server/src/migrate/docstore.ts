@@ -153,7 +153,10 @@ function importFolderRecord(
     store.insertCase({
       id: folder.id,
       tenant,
+      kind: "case",
       title: folder.title || folder.id,
+      description: "",
+      pinned: false,
       archived,
       tags,
       revision: caseRev,
