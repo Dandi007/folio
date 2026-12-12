@@ -4,7 +4,7 @@ import { TokenAuth } from "./auth.js";
 import { createFolioHttpServer } from "./http/server.js";
 import { createFolioMcpServer } from "./mcp/server.js";
 import { FolioService } from "./service.js";
-import { SqliteFolioStore } from "./store/sqlite.js";
+import { openFolioVellum, resolveFolioStorageConfig } from "./storage.js";
 
 function getArgValue(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
@@ -17,10 +17,10 @@ function getArgValue(args: string[], flag: string): string | undefined {
 async function main() {
   const args = process.argv.slice(2);
   const isStdio = args.includes("--stdio");
-  const dbPath = getArgValue(args, "--db") ?? process.env.FOLIO_DB ?? "/data/folio.db";
+  const storage = resolveFolioStorageConfig(args);
 
-  const store = new SqliteFolioStore(dbPath);
-  const service = new FolioService(store);
+  const vellum = await openFolioVellum(storage);
+  const service = new FolioService(vellum);
 
   if (isStdio) {
     const actor = {
@@ -33,9 +33,7 @@ async function main() {
     await mcpServer.connect(transport);
 
     const shutdown = () => {
-      void mcpServer.close();
-      store.close();
-      process.exit(0);
+      void mcpServer.close().finally(() => void vellum.close().finally(() => process.exit(0)));
     };
     process.on("SIGTERM", shutdown);
     process.on("SIGINT", shutdown);
@@ -54,18 +52,17 @@ async function main() {
         `Use loopback (127.0.0.1), switch to FOLIO_AUTH_MODE=token, or explicitly set FOLIO_ALLOW_INSECURE_LOCAL_BIND=1.`,
     );
   }
-  const auth = new TokenAuth(store);
+  const auth = new TokenAuth(vellum);
 
   const server = createFolioHttpServer({ service, auth, authMode });
 
   server.listen(port, host, () => {
-    console.log(`[folio-server] listening on http://${host}:${port} (db=${dbPath}, auth=${authMode})`);
+    console.log(`[folio-server] listening on http://${host}:${port} (driver=${vellum.driver}, auth=${authMode})`);
   });
 
   const shutdown = () => {
     server.close(() => {
-      store.close();
-      process.exit(0);
+      void vellum.close().finally(() => process.exit(0));
     });
   };
   process.on("SIGTERM", shutdown);

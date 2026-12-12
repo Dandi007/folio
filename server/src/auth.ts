@@ -1,8 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
-import type { FolioStore } from "./store/interface.js";
-import { FolioError, type ActorContext, type TokenRecord, type TokenScope } from "./types.js";
-
-const TOKEN_PREFIX = "fl_";
+import { createHash } from "node:crypto";
+import { VellumError, type TokenSummary, type Vellum } from "@dandi007/vellum";
+import { FolioError, type ActorContext, type TokenScope } from "./types.js";
 
 export function hashToken(rawToken: string): string {
   return createHash("sha256").update(rawToken, "utf8").digest("hex");
@@ -31,71 +29,78 @@ export interface IssueTokenInput {
   label?: string;
 }
 
+export interface FolioTokenSummary {
+  id: string;
+  tenant: string;
+  actor: string;
+  scope: TokenScope;
+  label: string;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+}
+
+function toSummary(t: TokenSummary): FolioTokenSummary {
+  return {
+    id: t.id,
+    tenant: t.tenant,
+    actor: t.actor,
+    scope: t.scope,
+    label: t.label,
+    created_at: t.createdAt,
+    expires_at: t.expiresAt,
+    revoked_at: t.revokedAt,
+  };
+}
+
 export class TokenAuth {
-  constructor(private readonly store: FolioStore) {}
+  constructor(private readonly vellum: Vellum) {}
 
-  issue(input: IssueTokenInput, now = new Date()): { token: string; record: TokenRecord } {
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(input.tenant)) {
-      throw new FolioError("INVALID_INPUT", "tenant must be lowercase kebab-case");
-    }
-    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(input.actor)) {
-      throw new FolioError("INVALID_INPUT", "actor must contain only alphanumeric or . _ : - characters");
-    }
-    if (input.scope !== "read" && input.scope !== "write") {
-      throw new FolioError("INVALID_INPUT", "scope must be 'read' or 'write'");
-    }
-
-    const id = `tk${randomBytes(6).toString("hex")}`;
-    const secret = randomBytes(24).toString("hex");
-    const token = `${TOKEN_PREFIX}${id}_${secret}`;
-    const tokenHash = hashToken(token);
-
-    let expiresAt: string | null = null;
+  async issue(input: IssueTokenInput): Promise<{ token: string; record: FolioTokenSummary }> {
+    let ttlMs: number | undefined;
     if (input.ttl !== undefined && input.ttl.trim() !== "" && input.ttl.trim() !== "0") {
-      const ms = parseDurationMs(input.ttl);
-      expiresAt = new Date(now.getTime() + ms).toISOString();
+      ttlMs = parseDurationMs(input.ttl);
     }
-
-    const record: TokenRecord = {
-      id,
-      token_hash: tokenHash,
-      tenant: input.tenant,
-      actor: input.actor,
-      scope: input.scope,
-      label: input.label ?? "",
-      created_at: now.toISOString(),
-      expires_at: expiresAt,
-      revoked_at: null,
-    };
-
-    this.store.insertToken(record);
-    return { token, record };
+    try {
+      const issued = await this.vellum.tokens.issue({
+        tenant: input.tenant,
+        actor: input.actor,
+        scope: input.scope,
+        label: input.label ?? "",
+        ...(ttlMs !== undefined ? { ttlMs } : {}),
+      });
+      return { token: issued.token, record: toSummary(issued.record) };
+    } catch (err) {
+      if (err instanceof VellumError) {
+        throw new FolioError("INVALID_INPUT", err.message);
+      }
+      throw err;
+    }
   }
 
-  revoke(id: string, now = new Date()): boolean {
-    return this.store.revokeToken(id, now.toISOString());
+  async revoke(id: string): Promise<boolean> {
+    const res = await this.vellum.tokens.revoke(id);
+    return res.revoked;
   }
 
-  list(tenant?: string): Array<Omit<TokenRecord, "token_hash">> {
-    return this.store.listTokens(tenant).map(({ token_hash: _ignored, ...rest }) => rest);
+  async list(tenant?: string): Promise<FolioTokenSummary[]> {
+    const list = await this.vellum.tokens.list(tenant ? { tenant } : undefined);
+    return list.map(toSummary);
   }
 
-  authenticateBearer(authHeader: string | undefined | null, now = new Date()): ActorContext | null {
+  async authenticateBearer(authHeader: string | undefined | null): Promise<ActorContext | null> {
     if (!authHeader) return null;
     const m = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
     if (!m) return null;
-    const rawToken = m[1];
-    const hash = hashToken(rawToken);
-    const rec = this.store.findTokenByHash(hash);
-    if (!rec) return null;
-    if (rec.revoked_at !== null) return null;
-    if (rec.expires_at !== null && new Date(rec.expires_at).getTime() <= now.getTime()) {
+    try {
+      const resolved = await this.vellum.tokens.resolve(m[1]);
+      return {
+        tenant: resolved.tenant,
+        actor: resolved.actor,
+        scope: resolved.scope,
+      };
+    } catch {
       return null;
     }
-    return {
-      tenant: rec.tenant,
-      actor: rec.actor,
-      scope: rec.scope,
-    };
   }
 }

@@ -8,7 +8,10 @@ services:
     environment:
       FOLIO_HOST: "0.0.0.0"
       FOLIO_PORT: "8080"
+      FOLIO_STORAGE: "${FOLIO_STORAGE:-sqlite}"
       FOLIO_DB: "/data/folio.db"
+      FOLIO_PG_URL: "${FOLIO_PG_URL:-}"
+      FOLIO_PG_SCHEMA: "${FOLIO_PG_SCHEMA:-public}"
       # Production Docker Compose strictly enforces multi-tenant Bearer token auth.
       # For unauthenticated single-user local usage, run folio-server in --stdio mode.
       FOLIO_AUTH_MODE: "token"

@@ -1,8 +1,26 @@
-# Isolated Docker Compose topology for Folio E2E integration tests.
+# Isolated Docker Compose topology for Folio dual-driver E2E integration tests (SQLite WAL + stock PostgreSQL 16).
 # - Internal network only, no published host ports (safe for parallel multi-agent runs).
 # - Ephemeral named volumes torn down with `docker compose down -v` on exit.
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: folio
+      POSTGRES_PASSWORD: folio_e2e_password
+      POSTGRES_DB: folio_e2e
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U folio -d folio_e2e"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+    networks:
+      - e2e-net
+    profiles:
+      - postgres
+
   folio-server:
     image: ${FOLIO_SERVER_IMAGE:-folio-server:e2e}
     build:
@@ -11,7 +29,10 @@ services:
     environment:
       FOLIO_HOST: "0.0.0.0"
       FOLIO_PORT: "8080"
+      FOLIO_STORAGE: "${FOLIO_STORAGE:-sqlite}"
       FOLIO_DB: "/data/folio.db"
+      FOLIO_PG_URL: "${FOLIO_PG_URL:-postgres://folio:folio_e2e_password@postgres:5432/folio_e2e}"
+      FOLIO_PG_SCHEMA: "${FOLIO_PG_SCHEMA:-public}"
       FOLIO_AUTH_MODE: "token"
     volumes:
       - folio-data:/data
@@ -20,7 +41,7 @@ services:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 1s
       timeout: 2s
-      retries: 20
+      retries: 25
     networks:
       - e2e-net
 
@@ -56,6 +77,7 @@ services:
       - runner
 
 volumes:
+  pg-data:
   folio-data:
   e2e-state:
 
