@@ -5,12 +5,12 @@
     "url": "https://github.com/Dandi007"
   },
   "metadata": {
-    "description": "Folio Case workspace MCP server and orthogonal Skill suite (ckpt, report, curate)."
+    "description": "Folio Case workspace & Memory Card MCP server, SessionStart hook, and orthogonal Skill suite (ckpt, report, curate, remember, recall)."
   },
   "plugins": [
     {
       "name": "folio",
-      "description": "Folio MCP server and orthogonal Skill suite (ckpt, report, curate) for multi-tenant Case workspaces.",
+      "description": "Folio MCP server, SessionStart memory index hook, and orthogonal Skill suite (ckpt, report, curate, remember, recall).",
       "category": "productivity",
       "source": "./plugin",
       "homepage": "https://github.com/Dandi007/folio"

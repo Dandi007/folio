@@ -1,7 +1,7 @@
 {
   "name": "folio",
-  "version": "1.1.0",
-  "description": "Folio MCP server and orthogonal Skill suite (ckpt, report, curate) for multi-tenant Case workspaces.",
+  "version": "1.2.0",
+  "description": "Folio MCP server, SessionStart memory index hook, and orthogonal Skill suite (ckpt, report, curate, remember, recall) for Cases and single-file Memory Cards.",
   "author": {
     "name": "Dandi007",
     "url": "https://github.com/Dandi007"
@@ -13,14 +13,17 @@
     "ckpt",
     "report",
     "curate",
+    "remember",
+    "recall",
+    "memory",
     "handover",
     "case"
   ],
   "skills": "./skills/",
   "interface": {
     "displayName": "Folio",
-    "shortDescription": "Case workspace MCP server and ckpt / report / curate Skills.",
-    "longDescription": "Multi-tenant Folio Case workspace MCP server and orthogonal Skill suite covering checkpoint/handover (ckpt), read-only resume/reporting (report), and Case hygiene (curate).",
+    "shortDescription": "Case workspace & Memory Card MCP server, SessionStart hook, and ckpt / report / curate / remember / recall Skills.",
+    "longDescription": "Multi-tenant Folio MCP server, SessionStart memory index injection, and orthogonal Skill suite covering checkpoint/handover (ckpt), read-only resume/reporting (report), Case hygiene (curate), verifiable fact cards (remember), and unified recall (recall).",
     "developerName": "Dandi007",
     "category": "Productivity",
     "capabilities": [
@@ -29,7 +32,9 @@
     "defaultPrompt": [
       "Use folio:ckpt to checkpoint, hand over, or close this Case.",
       "Use folio:report to resume this Case and brief current status.",
-      "Use folio:curate to slim, merge, or archive Cases."
+      "Use folio:curate to slim, merge, or archive Cases.",
+      "Use folio:remember to record or update a verifiable Memory Card.",
+      "Use folio:recall to search Memory Cards, Cases, and session history."
     ]
   },
   "mcpServers": "./.mcp.json"
