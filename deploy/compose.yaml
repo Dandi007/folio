@@ -16,7 +16,7 @@ services:
       FOLIO_DEFAULT_LOCALE: "${FOLIO_DEFAULT_LOCALE:-zh}"
       FOLIO_MAX_FILE_BYTES: "${FOLIO_MAX_FILE_BYTES:-1048576}"
     ports:
-      # Bind to loopback by default; expose externally only behind a TLS reverse proxy (e.g., edge-gateway / Caddy / Nginx).
+      # Bind to loopback by default; expose externally only behind a TLS reverse proxy (e.g., Caddy / Nginx).
       - "${FOLIO_BIND_ADDR:-127.0.0.1}:${FOLIO_LISTEN_PORT:-5630}:8080"
     volumes:
       - "${FOLIO_DATA_DIR:-./data}:/data"
