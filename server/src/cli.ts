@@ -3,7 +3,11 @@ import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, rea
 import { join, parse, resolve, sep } from "node:path";
 import { TokenAuth } from "./auth.js";
 import { migrateDocstoreExport, migrateDocstoreNdjsonFile, type DocstoreExportPayload } from "./migrate/docstore.js";
-import { readLegacyFolioSqliteRows } from "./migrate/legacy-sqlite.js";
+import {
+  inspectLegacySqlite,
+  readLegacyFolioSqliteRows,
+  verifyLegacyMigrationParity,
+} from "./migrate/legacy-sqlite.js";
 import { migrateMemoryNdjsonFile } from "./migrate/memory.js";
 import { FolioService } from "./service.js";
 import { openFolioVellum, resolveFolioStorageConfig } from "./storage.js";
@@ -95,14 +99,28 @@ async function main() {
   const asJson = Boolean(flags["json"]);
 
   const storage = resolveFolioStorageConfig(argv);
+  const dryRunFlag = Boolean(flags["dry-run"]);
   const isMigrationCmd = cmd === "migrate-legacy-sqlite" || cmd === "migrate-docstore" || cmd === "migrate-memory";
   const maxBodyFlag = typeof flags["max-body-bytes"] === "string" ? Number(flags["max-body-bytes"]) : undefined;
+
+  let migrationMaxBytes: number | undefined;
+  if (maxBodyFlag && Number.isInteger(maxBodyFlag) && maxBodyFlag > 0) {
+    migrationMaxBytes = maxBodyFlag;
+  } else if (isMigrationCmd) {
+    let sourceMax = 0;
+    if (cmd === "migrate-legacy-sqlite" && typeof flags["input"] === "string") {
+      sourceMax = inspectLegacySqlite(flags["input"]).maxBodyBytes;
+    }
+    migrationMaxBytes = Math.max(
+      16 * 1024 * 1024,
+      Number(process.env.FOLIO_MAX_FILE_BYTES ?? 1024 * 1024),
+      sourceMax + 1024,
+    );
+  }
+
   const vellum = await openFolioVellum(storage, {
-    ...(maxBodyFlag && Number.isInteger(maxBodyFlag) && maxBodyFlag > 0
-      ? { maxBodyBytes: maxBodyFlag }
-      : isMigrationCmd
-        ? { maxBodyBytes: Math.max(16 * 1024 * 1024, Number(process.env.FOLIO_MAX_FILE_BYTES ?? 1024 * 1024)) }
-        : {}),
+    ...(migrationMaxBytes !== undefined ? { maxBodyBytes: migrationMaxBytes } : {}),
+    skipAutoUpgrade: dryRunFlag && isMigrationCmd,
   });
   const auth = new TokenAuth(vellum);
   const service = new FolioService(vellum);
@@ -169,12 +187,13 @@ async function main() {
       const dryRun = Boolean(flags["dry-run"]);
       const skipExisting = Boolean(flags["skip-existing"]);
       const report = await vellum.importRows(readLegacyFolioSqliteRows(inputPath), { dryRun, skipExisting });
-      const digests = dryRun ? null : await vellum.computeDigests();
+      const parity = dryRun ? null : await verifyLegacyMigrationParity(inputPath, vellum);
       const out = {
         ...report,
-        verified_entries: digests?.entries ?? 0,
-        verified_files: digests?.files ?? 0,
-        verified_snapshots: digests?.snapshots ?? 0,
+        verified_entries: parity?.verifiedEntries ?? 0,
+        verified_files: parity?.verifiedFiles ?? 0,
+        verified_snapshots: parity?.verifiedSnapshots ?? 0,
+        verified_tokens: parity?.verifiedTokens ?? 0,
       };
       console.log(asJson ? JSON.stringify(out) : JSON.stringify(out, null, 2));
       return;

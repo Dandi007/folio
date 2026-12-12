@@ -85,7 +85,28 @@ function toCaseDto(entry: EntryRecord) {
 }
 
 function encodeCursor(updatedAt: string, id: string): string {
-  return Buffer.from(JSON.stringify({ updatedAt, id }), "utf8").toString("base64url");
+  return Buffer.from(JSON.stringify({ u: updatedAt, i: id }), "utf8").toString("base64url");
+}
+
+function isNamespaceAllowed(actor: ActorContext, ns: CaseKind): boolean {
+  if (actor.namespaces === undefined) return true;
+  return actor.namespaces.includes(ns);
+}
+
+function resolvePermittedNamespaces(actor: ActorContext, kind: CaseKindFilter): CaseKind[] {
+  if (kind === "all") {
+    const allowed: CaseKind[] = [];
+    if (isNamespaceAllowed(actor, "case")) allowed.push("case");
+    if (isNamespaceAllowed(actor, "memory")) allowed.push("memory");
+    if (allowed.length === 0) {
+      throw new FolioError("FORBIDDEN", "Credential is not authorized for 'case' or 'memory' namespaces");
+    }
+    return allowed;
+  }
+  if (!isNamespaceAllowed(actor, kind)) {
+    throw new FolioError("FORBIDDEN", `Credential is not authorized for namespace '${kind}'`);
+  }
+  return [kind];
 }
 
 function compareEntriesDesc(a: EntryRecord, b: EntryRecord): number {
@@ -106,7 +127,11 @@ export class FolioService {
       throw new FolioError("INVALID_INPUT", "case_id must be a non-empty string");
     }
     const order: CaseKind[] = caseId.startsWith("m-") ? ["memory", "case"] : ["case", "memory"];
-    for (const kind of order) {
+    const permitted = order.filter((ns) => isNamespaceAllowed(actor, ns));
+    if (permitted.length === 0) {
+      throw new FolioError("FORBIDDEN", "Credential is not authorized for 'case' or 'memory' namespaces");
+    }
+    for (const kind of permitted) {
       try {
         const entry = await this.vellum.entries(kind).getEntry(actor, caseId);
         if (entry) return { kind, entry };
@@ -185,9 +210,11 @@ export class FolioService {
       ...(params.cursor !== undefined ? { cursor: params.cursor } : {}),
     };
 
+    const permitted = resolvePermittedNamespaces(actor, kind);
+
     try {
-      if (kind !== "all") {
-        const res = await this.vellum.entries(kind).listEntries(actor, { ...filter, limit });
+      if (permitted.length === 1) {
+        const res = await this.vellum.entries(permitted[0]).listEntries(actor, { ...filter, limit });
         return {
           cases: res.items.map(toCaseDto),
           next_cursor: res.nextCursor,
@@ -229,13 +256,13 @@ export class FolioService {
       throw new FolioError("INVALID_INPUT", "limit must be an integer between 1 and 100");
     }
 
-    let namespaces: string[] = kind === "all" ? [CASE_NAMESPACE, MEMORY_NAMESPACE] : [kind];
+    let namespaces: CaseKind[] = resolvePermittedNamespaces(actor, kind);
     if (params.case_id !== undefined) {
       const resolved = await this.resolveCase(actor, params.case_id);
       if (!resolved) {
         throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
       }
-      if (kind !== "all" && resolved.kind !== kind) {
+      if (!namespaces.includes(resolved.kind)) {
         return { hits: [] };
       }
       namespaces = [resolved.kind];
@@ -247,19 +274,22 @@ export class FolioService {
         ...(params.case_id !== undefined ? { entryId: params.case_id } : {}),
         query: params.q,
         includeArchived: params.include_archived !== undefined ? params.include_archived : Boolean(params.case_id),
-        limit,
+        limit: Math.min(100, limit * 2 + 10),
       });
 
-      const hits: SearchHit[] = res.items.map((h) => ({
-        case_id: h.entryId,
-        kind: h.namespace === MEMORY_NAMESPACE ? "memory" : "case",
-        filename: h.filename,
-        line: h.line,
-        snippet: h.snippet,
-        revision: h.fileRevision,
-        lines: h.lines,
-        bytes: h.bytes,
-      }));
+      const hits: SearchHit[] = res.items
+        .filter((h) => h.lines > 0)
+        .slice(0, limit)
+        .map((h) => ({
+          case_id: h.entryId,
+          kind: h.namespace === MEMORY_NAMESPACE ? "memory" : "case",
+          filename: h.filename,
+          line: h.line,
+          snippet: h.snippet,
+          revision: h.fileRevision,
+          lines: h.lines,
+          bytes: h.bytes,
+        }));
       return { hits };
     } catch (err) {
       toFolioError(err);

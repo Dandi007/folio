@@ -1,5 +1,9 @@
 import { openVellum, type Vellum, type VellumDriverConfig } from "@dandi007/vellum";
-import { finishLegacySqliteUpgrade, stageLegacySqliteTablesIfNeeded } from "./migrate/legacy-sqlite.js";
+import {
+  finishLegacySqliteUpgrade,
+  inspectLegacySqlite,
+  stageLegacySqliteTablesIfNeeded,
+} from "./migrate/legacy-sqlite.js";
 import { DEFAULT_MAX_FILE_BYTES, INDEX_FILENAME } from "./validation.js";
 
 export const CASE_NAMESPACE = "case";
@@ -26,30 +30,53 @@ export function resolveFolioStorageConfig(args: string[] = []): VellumDriverConf
 
 export async function openFolioVellum(
   storage: VellumDriverConfig,
-  opts?: { maxBodyBytes?: number },
+  opts?: { maxBodyBytes?: number; skipAutoUpgrade?: boolean },
 ): Promise<Vellum> {
-  const needsLegacyUpgrade = storage.driver === "sqlite" ? stageLegacySqliteTablesIfNeeded(storage.path) : false;
-  const maxBodyBytes = opts?.maxBodyBytes ?? DEFAULT_MAX_FILE_BYTES;
+  const runtimeMaxBodyBytes = opts?.maxBodyBytes ?? DEFAULT_MAX_FILE_BYTES;
 
-  const vellum = await openVellum({
+  if (storage.driver === "sqlite" && !opts?.skipAutoUpgrade) {
+    const preflight = inspectLegacySqlite(storage.path);
+    if (preflight.hasLegacySchema) {
+      const upgradeMaxBytes = Math.max(runtimeMaxBodyBytes, 16 * 1024 * 1024, preflight.maxBodyBytes + 1024);
+      const needsUpgrade = stageLegacySqliteTablesIfNeeded(storage.path);
+      if (needsUpgrade) {
+        const upgradeVellum = await openVellum({
+          storage,
+          namespaces: {
+            [CASE_NAMESPACE]: {
+              uniqueTitle: false,
+              defaultFilename: INDEX_FILENAME,
+              maxBodyBytes: upgradeMaxBytes,
+            },
+            [MEMORY_NAMESPACE]: {
+              uniqueTitle: false,
+              defaultFilename: INDEX_FILENAME,
+              maxBodyBytes: upgradeMaxBytes,
+            },
+          },
+        });
+        try {
+          await finishLegacySqliteUpgrade(storage.path, upgradeVellum);
+        } finally {
+          await upgradeVellum.close();
+        }
+      }
+    }
+  }
+
+  return openVellum({
     storage,
     namespaces: {
       [CASE_NAMESPACE]: {
         uniqueTitle: false,
         defaultFilename: INDEX_FILENAME,
-        maxBodyBytes,
+        maxBodyBytes: runtimeMaxBodyBytes,
       },
       [MEMORY_NAMESPACE]: {
         uniqueTitle: false,
         defaultFilename: INDEX_FILENAME,
-        maxBodyBytes,
+        maxBodyBytes: runtimeMaxBodyBytes,
       },
     },
   });
-
-  if (needsLegacyUpgrade && storage.driver === "sqlite") {
-    await finishLegacySqliteUpgrade(storage.path, vellum);
-  }
-
-  return vellum;
 }

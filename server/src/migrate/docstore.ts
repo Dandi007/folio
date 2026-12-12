@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { closeSync, createReadStream, openSync, readSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { ExportEntryRow, ExportFileRow, Vellum } from "@dandi007/vellum";
 import { CASE_NAMESPACE } from "../storage.js";
@@ -58,6 +58,11 @@ export interface MigrationReport {
   files_imported: number;
   path_mappings: PathMapping[];
   warnings: string[];
+}
+
+interface ByteSlice {
+  offset: number;
+  length: number;
 }
 
 function normalizeMigratedIso(raw: string | undefined, fallback = "1970-01-01T00:00:00.000Z"): string {
@@ -342,24 +347,114 @@ export async function migrateDocstoreExport(
   return report;
 }
 
+/**
+ * Indexes byte offsets of `kind="doc"` lines per `(tenant, folder_id)` without retaining bodies in RAM.
+ */
+async function indexDocstoreNdjsonDocs(filePath: string): Promise<Map<string, ByteSlice[]>> {
+  const docsByCase = new Map<string, ByteSlice[]>();
+  let offset = 0;
+  let leftover = Buffer.alloc(0);
+
+  const processLine = (lineBuf: Buffer, lineOffset: number) => {
+    const trimmed = lineBuf.toString("utf8").trim();
+    if (!trimmed) return;
+    const rec = JSON.parse(trimmed) as { kind?: string; tenant?: string; folder_id?: string };
+    if (rec.kind === "doc" && rec.folder_id) {
+      const key = `${rec.tenant || "personal"}\0${rec.folder_id}`;
+      const list = docsByCase.get(key) ?? [];
+      list.push({ offset: lineOffset, length: lineBuf.length });
+      docsByCase.set(key, list);
+    }
+  };
+
+  for await (const chunk of createReadStream(filePath)) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const combined = leftover.length > 0 ? Buffer.concat([leftover, buf]) : buf;
+    let start = 0;
+    let nlIdx = combined.indexOf(0x0a, start);
+    while (nlIdx !== -1) {
+      processLine(combined.subarray(start, nlIdx), offset);
+      offset += nlIdx - start + 1;
+      start = nlIdx + 1;
+      nlIdx = combined.indexOf(0x0a, start);
+    }
+    leftover = start < combined.length ? Buffer.from(combined.subarray(start)) : Buffer.alloc(0);
+  }
+  if (leftover.length > 0) {
+    processLine(leftover, offset);
+  }
+  return docsByCase;
+}
+
+function readSlices<T>(fd: number, slices: ByteSlice[] | undefined): T[] {
+  if (!slices || slices.length === 0) return [];
+  const out: T[] = [];
+  for (const s of slices) {
+    const buf = Buffer.alloc(s.length);
+    const n = readSync(fd, buf, 0, s.length, s.offset);
+    if (n > 0) {
+      out.push(JSON.parse(buf.subarray(0, n).toString("utf8").trim()) as T);
+    }
+  }
+  return out;
+}
+
+/**
+ * Streaming O(single-case) NDJSON migrator: indexes only byte offsets for `doc` lines in pass 1,
+ * then streams one `folder` + its attached `doc` slices at a time directly into `vellum.importRows()`.
+ */
 export async function migrateDocstoreNdjsonFile(
   vellum: Vellum,
   filePath: string,
   opts: { dryRun?: boolean } = {},
 ): Promise<MigrationReport> {
-  const folders: DocstoreExportFolder[] = [];
-  const docs: DocstoreExportDoc[] = [];
+  const dryRun = Boolean(opts.dryRun);
+  const report: MigrationReport = {
+    dry_run: dryRun,
+    cases_imported: 0,
+    cases_skipped: 0,
+    files_imported: 0,
+    path_mappings: [],
+    warnings: [],
+  };
 
-  const rl = createInterface({ input: createReadStream(filePath, "utf8"), crlfDelay: Infinity });
-  for await (const line of rl) {
-    if (!line.trim()) continue;
-    const rec = JSON.parse(line) as ({ kind: "folder" } & DocstoreExportFolder) | ({ kind: "doc" } & DocstoreExportDoc);
-    if (rec.kind === "folder") {
-      folders.push(rec);
-    } else if (rec.kind === "doc") {
-      docs.push(rec);
+  const docIndex = await indexDocstoreNdjsonDocs(filePath);
+  const fd = openSync(filePath, "r");
+
+  async function* streamRows(): AsyncIterable<ExportEntryRow> {
+    const seenCases = new Set<string>();
+    const rl = createInterface({ input: createReadStream(filePath, "utf8"), crlfDelay: Infinity });
+    for await (const line of rl) {
+      if (!line.trim()) continue;
+      const rec = JSON.parse(line) as { kind?: string } & DocstoreExportFolder;
+      if (rec.kind !== "folder") continue;
+
+      const tenant = rec.tenant || "personal";
+      const key = `${tenant}\0${rec.id}`;
+      if (seenCases.has(key)) {
+        report.cases_skipped += 1;
+        continue;
+      }
+      const existing = await vellum.entries(CASE_NAMESPACE).getEntry(
+        { tenant, actor: "migration", scope: "read" },
+        rec.id,
+        { includeDeleted: true },
+      );
+      if (existing) {
+        report.cases_skipped += 1;
+        continue;
+      }
+      seenCases.add(key);
+      const caseDocs = readSlices<DocstoreExportDoc>(fd, docIndex.get(key));
+      yield buildEntryRow(rec, caseDocs, report);
     }
   }
 
-  return migrateDocstoreExport(vellum, { folders, docs }, opts);
+  try {
+    await vellum.importRows(streamRows(), { dryRun, skipExisting: true });
+  } finally {
+    closeSync(fd);
+  }
+
+  return report;
 }

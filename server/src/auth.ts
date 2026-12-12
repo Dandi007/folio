@@ -98,9 +98,13 @@ export class TokenAuth {
         tenant: resolved.tenant,
         actor: resolved.actor,
         scope: resolved.scope,
+        ...(resolved.namespaces ? { namespaces: resolved.namespaces } : {}),
       };
-    } catch {
-      return null;
+    } catch (err) {
+      if (err instanceof VellumError && (err.code === "UNAUTHORIZED" || err.code === "TOKEN_EXPIRED")) {
+        return null;
+      }
+      throw err;
     }
   }
 }

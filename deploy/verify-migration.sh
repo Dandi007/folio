@@ -203,7 +203,9 @@ docker run --rm --network=none \
       }
 
       // Bidirectional tenant & per-tenant exact Case count verification
-      const actualTenantRows = db.prepare("SELECT tenant, COUNT(*) AS n FROM cases GROUP BY tenant").all();
+      const actualTenantRows = db
+        .prepare("SELECT tenant, COUNT(*) AS n FROM entries WHERE namespace = 'case' AND deleted_at IS NULL GROUP BY tenant")
+        .all();
       const actualTenantCases = new Map(actualTenantRows.map((r) => [r.tenant, Number(r.n)]));
       const allTenants = new Set([...expectedTenantCases.keys(), ...actualTenantCases.keys()]);
       for (const tenant of allTenants) {
@@ -215,7 +217,9 @@ docker run --rm --network=none \
       }
 
       // Bidirectional Case ID set verification + per-file exact filename, SHA-256, and updated_at verification
-      const actualCaseRows = db.prepare("SELECT tenant, id, archived, updated_at FROM cases").all();
+      const actualCaseRows = db
+        .prepare("SELECT tenant, id, archived, updated_at FROM entries WHERE namespace = 'case' AND deleted_at IS NULL")
+        .all();
       const actualCaseMap = new Map(actualCaseRows.map((r) => [`${r.tenant}\0${r.id}`, r]));
       for (const key of actualCaseMap.keys()) {
         if (!expectedFolders.has(key)) {
@@ -223,7 +227,9 @@ docker run --rm --network=none \
         }
       }
 
-      const getFilesStmt = db.prepare("SELECT filename, body, updated_at FROM files WHERE tenant = ? AND case_id = ? AND deleted = 0");
+      const getFilesStmt = db.prepare(
+        "SELECT filename, body, updated_at FROM files WHERE tenant = ? AND namespace = 'case' AND entry_id = ? AND deleted_at IS NULL",
+      );
       let casesVerified = 0;
       let filesVerified = 0;
 

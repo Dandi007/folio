@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type {
@@ -62,11 +63,17 @@ interface LegacyTokenRow {
   token_hash: string;
   tenant: string;
   actor: string;
-  scope: "read" | "write";
+  scope: string;
   label: string;
   created_at: string;
   expires_at: string | null;
   revoked_at: string | null;
+}
+
+const VELLUM_ACTOR_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
+
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
 function hasTable(db: DatabaseSync, tableName: string): boolean {
@@ -87,9 +94,58 @@ function normalizeIso(raw: string | null | undefined, fallback: string): string 
   return Number.isNaN(ms) ? fallback : new Date(ms).toISOString();
 }
 
-function normalizeActor(raw: string | null | undefined, fallback = "migration"): string {
+/**
+ * Preserves valid actor identities strictly; only fills a fallback when the legacy field is empty/null.
+ * Rejects non-empty incompatible actors loudly with primary-key context instead of silently rewriting audit trails.
+ */
+function strictActor(raw: string | null | undefined, contextKey: string, fallback = "migration"): string {
   const s = (raw ?? "").trim();
-  return /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/.test(s) ? s : fallback;
+  if (s.length === 0) return fallback;
+  if (!VELLUM_ACTOR_RE.test(s)) {
+    throw new Error(`Incompatible legacy actor '${s}' at ${contextKey} (must match ${VELLUM_ACTOR_RE})`);
+  }
+  return s;
+}
+
+function strictTokenScope(raw: string | null | undefined, tokenId: string): "read" | "write" {
+  if (raw === "read" || raw === "write") return raw;
+  throw new Error(`Invalid legacy token scope '${String(raw)}' on token '${tokenId}'; expected 'read' or 'write'`);
+}
+
+export interface LegacySqliteInspection {
+  hasLegacySchema: boolean;
+  hasStagedTables: boolean;
+  maxBodyBytes: number;
+}
+
+/** Read-only inspection of a SQLite path to detect legacy Folio tables and maximum body size before any write. */
+export function inspectLegacySqlite(sqlitePath: string): LegacySqliteInspection {
+  if (sqlitePath === ":memory:" || !existsSync(sqlitePath)) {
+    return { hasLegacySchema: false, hasStagedTables: false, maxBodyBytes: 0 };
+  }
+  const db = new DatabaseSync(sqlitePath, { readOnly: true });
+  try {
+    const hasStaged = hasTable(db, `${LEGACY_PREFIX}cases`);
+    const hasLegacy = hasTable(db, "cases");
+    if (!hasStaged && !hasLegacy) {
+      return { hasLegacySchema: false, hasStagedTables: false, maxBodyBytes: 0 };
+    }
+    const prefix = hasStaged ? LEGACY_PREFIX : "";
+    let maxBodyBytes = 0;
+    for (const tbl of [`${prefix}files`, `${prefix}file_snapshots`]) {
+      if (hasTable(db, tbl)) {
+        const row = db
+          .prepare(`SELECT MAX(LENGTH(CAST(body AS BLOB))) AS m FROM ${tbl}`)
+          .get() as { m?: number | null } | undefined;
+        if (row?.m && Number(row.m) > maxBodyBytes) {
+          maxBodyBytes = Number(row.m);
+        }
+      }
+    }
+    return { hasLegacySchema: hasLegacy || hasStaged, hasStagedTables: hasStaged, maxBodyBytes };
+  } finally {
+    db.close();
+  }
 }
 
 /**
@@ -139,10 +195,11 @@ export async function* readLegacyFolioSqliteRows(
     const allCases = db.prepare(selectCaseSql).all() as unknown as LegacyCaseRow[];
     for (const c of allCases) {
       const kind = c.kind === "memory" ? MEMORY_NAMESPACE : CASE_NAMESPACE;
+      const pk = `${c.tenant}/${c.id}`;
       const createdAt = normalizeIso(c.created_at, new Date(0).toISOString());
       const updatedAt = normalizeIso(c.updated_at, createdAt);
-      const createdBy = normalizeActor(c.created_by, "migration");
-      const updatedBy = normalizeActor(c.updated_by, createdBy);
+      const createdBy = strictActor(c.created_by, `${pk}.created_by`);
+      const updatedBy = strictActor(c.updated_by, `${pk}.updated_by`, createdBy);
 
       let tags: string[] = [];
       try {
@@ -158,11 +215,12 @@ export async function* readLegacyFolioSqliteRows(
       const files: ExportFileRow[] = [];
 
       for (const f of rawFiles) {
+        const fpk = `${pk}/${f.filename}`;
         const fRev = Math.max(1, Number(f.revision) || 1);
         const fCreatedAt = normalizeIso(f.created_at, createdAt);
         const fUpdatedAt = normalizeIso(f.updated_at, updatedAt);
-        const fCreatedBy = normalizeActor(f.created_by, createdBy);
-        const fUpdatedBy = normalizeActor(f.updated_by, updatedBy);
+        const fCreatedBy = strictActor(f.created_by, `${fpk}.created_by`, createdBy);
+        const fUpdatedBy = strictActor(f.updated_by, `${fpk}.updated_by`, updatedBy);
         const fDeletedAt = f.deleted ? fUpdatedAt : null;
 
         const rawSnaps = snapsStmt
@@ -180,8 +238,8 @@ export async function* readLegacyFolioSqliteRows(
             bytes: utf8Bytes(sBody),
             createdAt: normalizeIso(s.created_at, fCreatedAt),
             updatedAt: normalizeIso(s.updated_at, fUpdatedAt),
-            createdBy: normalizeActor(s.created_by, fCreatedBy),
-            updatedBy: normalizeActor(s.updated_by, fUpdatedBy),
+            createdBy: strictActor(s.created_by, `${fpk}@r${sRev}.created_by`, fCreatedBy),
+            updatedBy: strictActor(s.updated_by, `${fpk}@r${sRev}.updated_by`, fUpdatedBy),
           });
         }
         if (!snapMap.has(fRev)) {
@@ -246,8 +304,8 @@ export async function* readLegacyFolioSqliteRows(
           id: t.id,
           tokenHash: t.token_hash,
           tenant: t.tenant,
-          actor: normalizeActor(t.actor, "token-actor"),
-          scope: t.scope === "read" ? "read" : "write",
+          actor: strictActor(t.actor, `token:${t.id}.actor`, "token-actor"),
+          scope: strictTokenScope(t.scope, t.id),
           namespaces: null,
           label: t.label ?? "",
           createdAt: normalizeIso(t.created_at, new Date(0).toISOString()),
@@ -260,6 +318,78 @@ export async function* readLegacyFolioSqliteRows(
   } finally {
     db.close();
   }
+}
+
+/**
+ * Verifies per-key content SHA-256 (files + snapshots) and token state between a legacy SQLite source
+ * and a target Vellum store. Throws with exact key on any discrepancy.
+ */
+export async function verifyLegacyMigrationParity(
+  sqlitePath: string,
+  vellum: Vellum,
+  tablePrefix = "",
+): Promise<{ verifiedEntries: number; verifiedFiles: number; verifiedSnapshots: number; verifiedTokens: number }> {
+  const targetFiles = new Map<string, string>(); // tenant|ns|id|file -> rev|deleted|sha
+  const targetSnaps = new Map<string, string>(); // tenant|ns|id|file|rev -> sha
+  const targetTokens = new Map<string, string>(); // id -> hash|tenant|actor|scope|revoked|expires
+
+  for await (const row of vellum.exportRows({ includeTokens: true })) {
+    if (row.kind === "entry") {
+      for (const f of row.files) {
+        targetFiles.set(
+          `${row.tenant}|${row.namespace}|${row.id}|${f.filename}`,
+          `${f.revision}|${f.deletedAt ? "1" : "0"}|${sha256Hex(f.body)}`,
+        );
+        for (const s of f.snapshots) {
+          targetSnaps.set(
+            `${row.tenant}|${row.namespace}|${row.id}|${f.filename}|${s.revision}`,
+            sha256Hex(s.body),
+          );
+        }
+      }
+    } else if (row.kind === "token") {
+      targetTokens.set(
+        row.id,
+        `${row.tokenHash}|${row.tenant}|${row.actor}|${row.scope}|${row.revokedAt ?? ""}|${row.expiresAt ?? ""}`,
+      );
+    }
+  }
+
+  let verifiedEntries = 0;
+  let verifiedFiles = 0;
+  let verifiedSnapshots = 0;
+  let verifiedTokens = 0;
+
+  for await (const src of readLegacyFolioSqliteRows(sqlitePath, tablePrefix)) {
+    if (src.kind === "entry") {
+      verifiedEntries += 1;
+      for (const f of src.files) {
+        const fKey = `${src.tenant}|${src.namespace}|${src.id}|${f.filename}`;
+        const want = `${f.revision}|${f.deletedAt ? "1" : "0"}|${sha256Hex(f.body)}`;
+        const got = targetFiles.get(fKey);
+        if (got !== want) {
+          throw new Error(`Legacy upgrade verification mismatch on file '${fKey}': target does not match source`);
+        }
+        verifiedFiles += 1;
+        for (const s of f.snapshots) {
+          const sKey = `${fKey}|${s.revision}`;
+          const wantSnap = sha256Hex(s.body);
+          if (targetSnaps.get(sKey) !== wantSnap) {
+            throw new Error(`Legacy upgrade verification mismatch on snapshot '${sKey}'`);
+          }
+          verifiedSnapshots += 1;
+        }
+      }
+    } else if (src.kind === "token") {
+      const wantTok = `${src.tokenHash}|${src.tenant}|${src.actor}|${src.scope}|${src.revokedAt ?? ""}|${src.expiresAt ?? ""}`;
+      if (targetTokens.get(src.id) !== wantTok) {
+        throw new Error(`Legacy upgrade verification mismatch on token '${src.id}'`);
+      }
+      verifiedTokens += 1;
+    }
+  }
+
+  return { verifiedEntries, verifiedFiles, verifiedSnapshots, verifiedTokens };
 }
 
 const LEGACY_PREFIX = "_legacy_v1_";
@@ -306,10 +436,13 @@ export function stageLegacySqliteTablesIfNeeded(sqlitePath: string): boolean {
 }
 
 /**
- * Step 2 (after openVellum): stream staged `_legacy_v1_*` tables into Vellum and drop them upon success.
+ * Step 2 (after openVellum): stream staged `_legacy_v1_*` tables into Vellum, verify per-key content
+ * and token parity, and ONLY drop staged tables after 100% verification succeeds.
  */
 export async function finishLegacySqliteUpgrade(sqlitePath: string, vellum: Vellum): Promise<void> {
   await vellum.importRows(readLegacyFolioSqliteRows(sqlitePath, LEGACY_PREFIX), { skipExisting: true });
+  await verifyLegacyMigrationParity(sqlitePath, vellum, LEGACY_PREFIX);
+
   const db = new DatabaseSync(sqlitePath);
   try {
     db.exec("PRAGMA busy_timeout = 5000;");
