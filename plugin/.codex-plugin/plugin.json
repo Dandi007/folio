@@ -1,6 +1,6 @@
 {
   "name": "folio",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Folio MCP server, SessionStart memory index hook, and orthogonal Skill suite (ckpt, report, curate, remember, recall) for Cases and single-file Memory Cards.",
   "author": {
     "name": "Dandi007",
@@ -37,5 +37,6 @@
       "Use folio:recall to search Memory Cards, Cases, and session history."
     ]
   },
-  "mcpServers": "./.mcp.json"
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json"
 }
