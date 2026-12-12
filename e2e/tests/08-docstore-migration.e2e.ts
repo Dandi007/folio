@@ -145,7 +145,7 @@ describe("08. Docstore -> Folio Full-Fidelity Migration E2E (Docker)", () => {
     // Verify path_mappings recorded flattened paths, disambiguated collision between
     // `artifacts/metrics-report.md` and `artifacts__metrics-report.md`, AND disambiguated flat `index.md`
     expect(pass1.path_mappings.some((m) => m.old_path === "artifacts/metrics-report.md")).toBe(true);
-    expect(pass1.path_mappings.some((m) => m.old_path === "书记员/session-01/log.md")).toBe(true);
+    expect(pass1.path_mappings.some((m) => m.old_path === "中文目录/session-01/log.md")).toBe(true);
     expect(pass1.path_mappings.some((m) => m.case_id === "wf-aa1001" && m.old_path === "index.md" && m.new_filename !== "index.md")).toBe(true);
 
     // Every source doc body SHA-256 must match exactly one migrated file in wf-aa1001,

@@ -30,11 +30,11 @@ describe("10. Single-file Memory Cards (kind='memory') & SessionStart Index", ()
       tags: string[];
       revision: number;
     }>("folio_create_case", {
-      title: `nuc-fact-${token}`,
+      title: `service-fact-${token}`,
       kind: "memory",
       description: `One-line summary for ${token}`,
       pinned: true,
-      tags: ["type:reference", "NUC"],
+      tags: ["type:reference", "Infra"],
       index_body: `## Fact\n- Host ${token} listens on 127.0.0.1:5630\n`,
     });
 
@@ -42,7 +42,7 @@ describe("10. Single-file Memory Cards (kind='memory') & SessionStart Index", ()
     expect(mem.kind).toBe("memory");
     expect(mem.description).toBe(`One-line summary for ${token}`);
     expect(mem.pinned).toBe(true);
-    expect(mem.tags).toEqual(["type:reference", "nuc"]);
+    expect(mem.tags).toEqual(["type:reference", "infra"]);
 
     // folio_list(case_id) returns ONLY index.md (no golden-order.md or history.md)
     const detail = await client.callOk<{

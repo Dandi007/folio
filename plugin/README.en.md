@@ -2,7 +2,7 @@
 
 # Folio Skill Plugin
 
-A lightweight, runtime-agnostic Skill plugin for any MCP- and Skills-capable client (Claude Code, Codex, Antigravity / T3 Code, OpenCode, Raft, etc.), conforming to [spec/skill.en.md](../spec/skill.en.md).
+A lightweight, runtime-agnostic Skill plugin for any MCP- and Skills-capable client (Claude Code, Codex, OpenCode, multi-agent orchestrators, etc.), conforming to [spec/skill.en.md](../spec/skill.en.md).
 
 ## Contents
 
@@ -18,7 +18,7 @@ Copy or symlink `plugin/skills/ckpt`, `plugin/skills/report`, and `plugin/skills
 
 ### 2. Connect Folio MCP Server
 
-**Multi-tenant HTTP mode (recommended for teams, multi-machine, and Raft)**:
+**Multi-tenant HTTP mode (recommended for teams, multi-machine, and multi-agent setups)**:
 
 ```json
 {

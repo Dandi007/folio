@@ -19,7 +19,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --build
 curl -fsS "http://${FOLIO_BIND_ADDR:-127.0.0.1}:${FOLIO_LISTEN_PORT:-5630}/healthz"
 ```
 
-> 默认只绑定 `127.0.0.1:5630` 且强制启用 `FOLIO_AUTH_MODE=token`。对外网或 tailnet 暴露请经 TLS 反向代理（如 `edge-gateway` / Caddy / Nginx）转发至 `/mcp`（及 `/healthz`）。单机无鉴权场景请使用 `--stdio` 模式，勿用 Docker Compose 暴露无鉴权 HTTP。
+> 默认只绑定 `127.0.0.1:5630` 且强制启用 `FOLIO_AUTH_MODE=token`。对外网或内网暴露请经 TLS 反向代理（如 Caddy / Nginx）转发至 `/mcp`（及 `/healthz`）。单机无鉴权场景请使用 `--stdio` 模式，勿用 Docker Compose 暴露无鉴权 HTTP。
 
 ---
 
@@ -30,7 +30,7 @@ curl -fsS "http://${FOLIO_BIND_ADDR:-127.0.0.1}:${FOLIO_LISTEN_PORT:-5630}/healt
 ```bash
 # 签发读写 Token
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T folio node dist/cli.js token issue \
-  --db /data/folio.db --tenant personal --actor user:qinglin --scope write --label main-cli --json
+  --db /data/folio.db --tenant personal --actor user:alice --scope write --label main-cli --json
 
 # 签发只读 Token（仅暴露 folio_list / folio_search / folio_read）
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T folio node dist/cli.js token issue \
@@ -144,5 +144,5 @@ rm -rf "${TMP_HOLD}"
 )
 ```
 
-5. 签发个人 / Raft 各席 Token，切换客户端（T3 Code / Claude Code / Codex / Raft）MCP 配置指向 Folio `/mcp` 并安装 `plugin/skills/ckpt`；
-6. 旧 `docstore` 的 `wf` 切为只读保留观察期（Wiki 与 Memory Card 不受影响），切流稳定后安全删除 `${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson`。
+5. 签发各租户与 Agent Token，切换客户端（Claude Code / Codex / OpenCode / 其他 MCP 客户端）MCP 配置指向 Folio `/mcp` 并安装 `plugin/`；
+6. 旧 `docstore` 切为只读保留观察期，切流稳定后安全删除 `${FOLIO_BACKUP_DIR}/docstore-live-export.ndjson`。
