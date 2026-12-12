@@ -1,6 +1,7 @@
 FROM node:24.22.1-bookworm-slim AS builder
 
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 ARG NPM_REGISTRY=""
 COPY package.json package-lock.json* ./
 RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi && npm install --no-audit --no-fund

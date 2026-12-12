@@ -50,6 +50,7 @@ export interface ActorContext {
   tenant: string;
   actor: string;
   scope: TokenScope;
+  namespaces?: readonly string[];
 }
 
 export interface CaseRecord {

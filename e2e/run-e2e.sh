@@ -31,7 +31,7 @@ cleanup() {
       if [[ "${exit_code}" -ne 0 ]]; then
         docker compose -p "${proj}" -f "${COMPOSE_FILE}" logs --no-color > "${RUN_OUT}/${proj}.logs.txt" 2>&1 || true
       fi
-      docker compose -p "${proj}" -f "${COMPOSE_FILE}" --profile runner down -v --remove-orphans >/dev/null 2>&1 || true
+      docker compose -p "${proj}" -f "${COMPOSE_FILE}" --profile runner --profile postgres down -v --remove-orphans >/dev/null 2>&1 || true
     fi
   done
   docker image rm -f "${E2E_IMAGE}" "${SERVER_IMAGE}" >/dev/null 2>&1 || true
@@ -83,13 +83,13 @@ json_field() {
 issue_token() {
   local proj="$1"
   shift
-  dc "${proj}" exec -T folio-server node dist/cli.js token issue --db /data/folio.db "$@" --json
+  dc "${proj}" exec -T folio-server node dist/cli.js token issue "$@" --json
 }
 
 revoke_token() {
   local proj="$1"
   local token_id="$2"
-  dc "${proj}" exec -T folio-server node dist/cli.js token revoke --db /data/folio.db --id "${token_id}" --json >/dev/null
+  dc "${proj}" exec -T folio-server node dist/cli.js token revoke --id "${token_id}" --json >/dev/null
 }
 
 # Black-box check: scan raw SQLite files (.db / -wal) to assert zero plaintext token leakage.
@@ -268,12 +268,12 @@ run_migrate() {
     const db = new DatabaseSync("/tmp/e2e-ndjson.db", { readOnly: true });
     let contentOk = true;
     for (const folder of fixture.folders) {
-      const idx = db.prepare("SELECT body FROM files WHERE tenant = ? AND case_id = ? AND filename = ? AND deleted = 0").get(folder.tenant, folder.id, "index.md");
+      const idx = db.prepare("SELECT body FROM files WHERE tenant = ? AND namespace = ? AND entry_id = ? AND filename = ? AND deleted_at IS NULL").get(folder.tenant, "case", folder.id, "index.md");
       if (!idx || sha(idx.body) !== sha(folder.body)) {
         console.error("NDJSON cover SHA-256 mismatch:", folder.id);
         contentOk = false;
       }
-      const rows = db.prepare("SELECT filename, body FROM files WHERE tenant = ? AND case_id = ? AND filename != ? AND deleted = 0").all(folder.tenant, folder.id, "index.md");
+      const rows = db.prepare("SELECT filename, body FROM files WHERE tenant = ? AND namespace = ? AND entry_id = ? AND filename != ? AND deleted_at IS NULL").all(folder.tenant, "case", folder.id, "index.md");
       const byName = new Map(rows.map((r) => [r.filename, sha(r.body)]));
       const allHashes = new Set(byName.values());
       for (const doc of fixture.docs.filter((d) => d.tenant === folder.tenant && d.folder_id === folder.id)) {
@@ -349,12 +349,123 @@ run_stdio() {
       tests/10-memory-kind.e2e.ts
 }
 
+run_postgres() {
+  local proj="${PROJECT_BASE}-pg16"
+  ACTIVE_PROJECTS+=("${proj}")
+  echo ""
+  echo "[e2e] === Phase E: Stock PostgreSQL 16 Full E2E + Restart + Legacy SQLite Migration ==="
+  FOLIO_STORAGE="postgres" dc "${proj}" --profile postgres up -d --wait postgres
+  FOLIO_STORAGE="postgres" dc "${proj}" --profile postgres up -d --wait folio-server
+
+  local tok_a_write_json tok_a_read_json tok_a_actor2_json tok_b_write_json tok_exp_json tok_rev_json
+  tok_a_write_json="$(issue_token "${proj}" --tenant tenant-a --actor user:alice --scope write --label e2e-pg-a-write)"
+  tok_a_read_json="$(issue_token "${proj}" --tenant tenant-a --actor agent:reader --scope read --label e2e-pg-a-read)"
+  tok_a_actor2_json="$(issue_token "${proj}" --tenant tenant-a --actor agent:reviewer --scope write --label e2e-pg-a-actor2)"
+  tok_b_write_json="$(issue_token "${proj}" --tenant tenant-b --actor user:bob --scope write --label e2e-pg-b-write)"
+  tok_exp_json="$(issue_token "${proj}" --tenant tenant-a --actor agent:ephemeral --scope write --ttl 1s --label e2e-pg-expired)"
+  tok_rev_json="$(issue_token "${proj}" --tenant tenant-a --actor agent:revoked --scope write --label e2e-pg-revoked)"
+
+  local tok_a_write tok_a_read tok_a_actor2 tok_b_write tok_exp tok_rev tok_rev_id
+  tok_a_write="$(json_field "${tok_a_write_json}" token)"
+  tok_a_read="$(json_field "${tok_a_read_json}" token)"
+  tok_a_actor2="$(json_field "${tok_a_actor2_json}" token)"
+  tok_b_write="$(json_field "${tok_b_write_json}" token)"
+  tok_exp="$(json_field "${tok_exp_json}" token)"
+  tok_rev="$(json_field "${tok_rev_json}" token)"
+  tok_rev_id="$(json_field "${tok_rev_json}" id)"
+
+  revoke_token "${proj}" "${tok_rev_id}"
+  sleep 2
+
+  FOLIO_STORAGE="postgres" \
+  FOLIO_TRANSPORT="http" \
+  FOLIO_TOKEN_A_WRITE="${tok_a_write}" \
+  FOLIO_TOKEN_A_READ="${tok_a_read}" \
+  FOLIO_TOKEN_A_ACTOR2="${tok_a_actor2}" \
+  FOLIO_TOKEN_B_WRITE="${tok_b_write}" \
+  FOLIO_TOKEN_EXPIRED="${tok_exp}" \
+  FOLIO_TOKEN_REVOKED="${tok_rev}" \
+  dc "${proj}" --profile postgres --profile runner run --rm e2e-runner \
+    npx vitest run \
+      tests/01-lifecycle-crud.e2e.ts \
+      tests/02-first-class-guardrails.e2e.ts \
+      tests/03-search-and-listing.e2e.ts \
+      tests/04-concurrency-cas.e2e.ts \
+      tests/05-multitenant-auth.e2e.ts \
+      tests/06-protocol-robustness.e2e.ts \
+      tests/09-stateful-pbt.e2e.ts \
+      tests/10-memory-kind.e2e.ts
+
+  echo "[e2e] Phase E.2: PG16 real restart persistence (07)..."
+  FOLIO_STORAGE="postgres" FOLIO_TRANSPORT="http" FOLIO_RESTART_PHASE="prepare" \
+  FOLIO_TOKEN_A_WRITE="${tok_a_write}" FOLIO_TOKEN_REVOKED="${tok_rev}" \
+  dc "${proj}" --profile postgres --profile runner run --rm e2e-runner \
+    npx vitest run tests/07-restart-persistence.e2e.ts
+
+  FOLIO_STORAGE="postgres" dc "${proj}" --profile postgres restart postgres folio-server
+  FOLIO_STORAGE="postgres" dc "${proj}" --profile postgres up -d --wait postgres folio-server
+
+  FOLIO_STORAGE="postgres" FOLIO_TRANSPORT="http" FOLIO_RESTART_PHASE="verify" \
+  FOLIO_TOKEN_A_WRITE="${tok_a_write}" FOLIO_TOKEN_REVOKED="${tok_rev}" \
+  dc "${proj}" --profile postgres --profile runner run --rm e2e-runner \
+    npx vitest run tests/07-restart-persistence.e2e.ts
+
+  echo "[e2e] Phase E.3: Legacy v0.1 SQLite -> PG16 migration (cases + memory + snapshots + fl_* token hash preservation)..."
+  dc "${proj}" exec -T folio-server node -e '
+    const { DatabaseSync } = require("node:sqlite");
+    const crypto = require("node:crypto");
+    const cp = require("node:child_process");
+    const fs = require("node:fs");
+    const dbPath = "/tmp/legacy-v1-source.db";
+    if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath);
+    const db = new DatabaseSync(dbPath);
+    const rawFlToken = "fl_legacy01_0123456789abcdef0123456789abcdef0123456789abcdef";
+    const tokHash = crypto.createHash("sha256").update(rawFlToken, "utf8").digest("hex");
+    db.exec(`
+      CREATE TABLE cases (tenant TEXT, id TEXT, kind TEXT, title TEXT, description TEXT, pinned INTEGER, archived INTEGER, tags_json TEXT, revision INTEGER, created_at TEXT, updated_at TEXT, created_by TEXT, updated_by TEXT, PRIMARY KEY(tenant, id));
+      CREATE TABLE files (tenant TEXT, case_id TEXT, filename TEXT, body TEXT, revision INTEGER, lines INTEGER, bytes INTEGER, deleted INTEGER, next_entry_no INTEGER, created_at TEXT, updated_at TEXT, created_by TEXT, updated_by TEXT, PRIMARY KEY(tenant, case_id, filename));
+      CREATE TABLE file_snapshots (tenant TEXT, case_id TEXT, filename TEXT, revision INTEGER, body TEXT, lines INTEGER, bytes INTEGER, created_at TEXT, updated_at TEXT, created_by TEXT, updated_by TEXT, PRIMARY KEY(tenant, case_id, filename, revision));
+      CREATE TABLE tokens (id TEXT PRIMARY KEY, token_hash TEXT UNIQUE, tenant TEXT, actor TEXT, scope TEXT, label TEXT, created_at TEXT, expires_at TEXT, revoked_at TEXT);
+    `);
+    const now = "2026-10-01T00:00:00.000Z";
+    db.prepare("INSERT INTO cases VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").run("legacy-t", "c-mig001", "case", "Legacy Case", "", 0, 0, "[\"ops\"]", 2, now, now, "alice", "alice");
+    db.prepare("INSERT INTO cases VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").run("legacy-t", "m-mig001", "memory", "Legacy Fact", "Pinned fact", 1, 0, "[\"type:reference\"]", 1, now, now, "alice", "alice");
+    db.prepare("INSERT INTO files VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").run("legacy-t", "c-mig001", "index.md", "# Legacy v2", 2, 1, 11, 0, 1, now, now, "alice", "alice");
+    db.prepare("INSERT INTO files VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").run("legacy-t", "m-mig001", "index.md", "fact body", 1, 1, 9, 0, 1, now, now, "alice", "alice");
+    db.prepare("INSERT INTO file_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?)").run("legacy-t", "c-mig001", "index.md", 1, "# Legacy v1", 1, 11, now, now, "alice", "alice");
+    db.prepare("INSERT INTO file_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?)").run("legacy-t", "c-mig001", "index.md", 2, "# Legacy v2", 1, 11, now, now, "alice", "alice");
+    db.prepare("INSERT INTO tokens VALUES (?,?,?,?,?,?,?,?,?)").run("tk_legacy01", tokHash, "legacy-t", "alice", "write", "preserved-fl", now, null, null);
+    db.close();
+
+    const dry = JSON.parse(cp.execFileSync("node", ["dist/cli.js", "migrate-legacy-sqlite", "--input", dbPath, "--dry-run", "--json"], { encoding: "utf8" }));
+    const real = JSON.parse(cp.execFileSync("node", ["dist/cli.js", "migrate-legacy-sqlite", "--input", dbPath, "--json"], { encoding: "utf8" }));
+    fs.unlinkSync(dbPath);
+    if (!dry.dryRun || real.entriesImported !== 2 || real.tokensImported !== 1) {
+      console.error("Legacy SQLite -> PG16 migration failed:", { dry, real });
+      process.exit(1);
+    }
+    // Verify migrated fl_* token authenticates live against HTTP /v1/memory/index!
+    fetch("http://127.0.0.1:8080/v1/memory/index", { headers: { Authorization: "Bearer " + rawFlToken } })
+      .then(async (r) => {
+        if (!r.ok) { console.error("Migrated fl_* token auth failed:", r.status); process.exit(1); }
+        const j = await r.json();
+        if (!j.hookSpecificOutput.additionalContext.includes("m-mig001")) {
+          console.error("Migrated memory card missing from index:", j);
+          process.exit(1);
+        }
+        console.log("[e2e] Legacy SQLite -> PG16 migration & fl_* token preservation verified.");
+      })
+      .catch((e) => { console.error(e); process.exit(1); });
+  '
+}
+
 case "${MODE}" in
   all)
     run_core_http
     run_restart
     run_migrate
     run_stdio
+    run_postgres
     ;;
   core)
     run_core_http
@@ -368,8 +479,11 @@ case "${MODE}" in
   stdio)
     run_stdio
     ;;
+  postgres)
+    run_postgres
+    ;;
   *)
-    echo "Unknown mode: ${MODE}. Expected one of: all | core | restart | migrate | stdio" >&2
+    echo "Unknown mode: ${MODE}. Expected one of: all | core | restart | migrate | stdio | postgres" >&2
     exit 2
     ;;
 esac

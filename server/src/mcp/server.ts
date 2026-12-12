@@ -310,25 +310,25 @@ export function createFolioMcpServer(service: FolioService, actor: ActorContext)
 
       switch (name) {
         case "folio_list":
-          return okResult(service.list(actor, args as Parameters<FolioService["list"]>[1]));
+          return okResult(await service.list(actor, args as Parameters<FolioService["list"]>[1]));
         case "folio_search":
-          return okResult(service.search(actor, args as Parameters<FolioService["search"]>[1]));
+          return okResult(await service.search(actor, args as Parameters<FolioService["search"]>[1]));
         case "folio_read":
-          return okResult(service.read(actor, args as Parameters<FolioService["read"]>[1]));
+          return okResult(await service.read(actor, args as Parameters<FolioService["read"]>[1]));
         case "folio_create_case":
-          return okResult(service.createCase(actor, args as Parameters<FolioService["createCase"]>[1]));
+          return okResult(await service.createCase(actor, args as Parameters<FolioService["createCase"]>[1]));
         case "folio_update_case":
-          return okResult(service.updateCase(actor, args as Parameters<FolioService["updateCase"]>[1]));
+          return okResult(await service.updateCase(actor, args as Parameters<FolioService["updateCase"]>[1]));
         case "folio_add_golden_order":
-          return okResult(service.addGoldenOrder(actor, args as Parameters<FolioService["addGoldenOrder"]>[1]));
+          return okResult(await service.addGoldenOrder(actor, args as Parameters<FolioService["addGoldenOrder"]>[1]));
         case "folio_append_history":
-          return okResult(service.appendHistory(actor, args as Parameters<FolioService["appendHistory"]>[1]));
+          return okResult(await service.appendHistory(actor, args as Parameters<FolioService["appendHistory"]>[1]));
         case "folio_write_doc":
-          return okResult(service.writeDoc(actor, args as Parameters<FolioService["writeDoc"]>[1]));
+          return okResult(await service.writeDoc(actor, args as Parameters<FolioService["writeDoc"]>[1]));
         case "folio_edit_doc":
-          return okResult(service.editDoc(actor, args as Parameters<FolioService["editDoc"]>[1]));
+          return okResult(await service.editDoc(actor, args as Parameters<FolioService["editDoc"]>[1]));
         case "folio_delete_doc":
-          return okResult(service.deleteDoc(actor, args as Parameters<FolioService["deleteDoc"]>[1]));
+          return okResult(await service.deleteDoc(actor, args as Parameters<FolioService["deleteDoc"]>[1]));
         default:
           throw new FolioError("INVALID_INPUT", `Unknown tool '${name}'`);
       }

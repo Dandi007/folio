@@ -67,7 +67,7 @@ export function createFolioHttpServer(opts: HttpServerOptions): HttpServer {
       // Authenticate Bearer token in multi-tenant token mode
       let actor: ActorContext;
       if (opts.authMode === "token") {
-        const resolved = opts.auth.authenticateBearer(req.headers["authorization"]);
+        const resolved = await opts.auth.authenticateBearer(req.headers["authorization"]);
         if (!resolved) {
           sendJson(res, 401, { error: "UNAUTHORIZED", message: "Missing, invalid, expired, or revoked Bearer token" });
           return;
@@ -82,7 +82,7 @@ export function createFolioHttpServer(opts: HttpServerOptions): HttpServer {
           sendJson(res, 405, { error: "METHOD_NOT_ALLOWED", message: `Use GET ${url.pathname}` });
           return;
         }
-        const idx = opts.service.getMemoryIndex(actor);
+        const idx = await opts.service.getMemoryIndex(actor);
         if (isMemoryIndexMd) {
           res.writeHead(200, { "content-type": "text/markdown; charset=utf-8" });
           res.end(`${idx.markdown}\n`);

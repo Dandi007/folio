@@ -145,6 +145,43 @@ describe("10. Single-file Memory Cards (kind='memory') & SessionStart Index", ()
       expect(resUnauth.status).toBe(401);
     }
 
+    // Verify kind='all' multi-page cursor pagination works across Case + Memory namespaces
+    const pageTag = uniq("allpage").toLowerCase();
+    const cAll = await client.callOk<{ id: string }>("folio_create_case", {
+      title: `TitleOnlySearchMarker${pageTag}`,
+      tags: [pageTag],
+      index_body: "# Cover without marker\n",
+    });
+    const mAll = await client.callOk<{ id: string }>("folio_create_case", {
+      title: `MemAll ${pageTag}`,
+      kind: "memory",
+      tags: [pageTag],
+      index_body: "memory body\n",
+    });
+    const p1 = await client.callOk<{ cases: Array<{ id: string }>; next_cursor: string | null }>("folio_list", {
+      kind: "all",
+      tag: pageTag,
+      limit: 1,
+    });
+    expect(p1.cases).toHaveLength(1);
+    expect(p1.next_cursor).toBeTruthy();
+    const p2 = await client.callOk<{ cases: Array<{ id: string }>; next_cursor: string | null }>("folio_list", {
+      kind: "all",
+      tag: pageTag,
+      limit: 1,
+      cursor: p1.next_cursor!,
+    });
+    expect(p2.cases).toHaveLength(1);
+    expect(p2.next_cursor).toBeNull();
+    expect(new Set([p1.cases[0].id, p2.cases[0].id])).toEqual(new Set([cAll.id, mAll.id]));
+
+    // Title-only search must NEVER return empty (lines=0) ledger files
+    const titleHits = await client.callOk<{ hits: Array<{ filename: string; lines: number }> }>("folio_search", {
+      q: `TitleOnlySearchMarker${pageTag}`,
+      case_id: cAll.id,
+    });
+    expect(titleHits.hits.every((h) => h.lines > 0)).toBe(true);
+
     // Unpin & archive cleanup
     const updated = await client.callOk<{ revision: number; pinned: boolean; archived: boolean }>("folio_update_case", {
       case_id: mem.id,

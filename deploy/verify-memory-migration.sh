@@ -53,22 +53,26 @@ function normDesc(raw) {
 
   for (const [key, src] of expected.entries()) {
     const [tenant, id] = key.split("\0");
-    const c = db.prepare("SELECT * FROM cases WHERE tenant = ? AND id = ?").get(tenant, id);
+    const c = db
+      .prepare("SELECT * FROM entries WHERE tenant = ? AND namespace = 'memory' AND id = ? AND deleted_at IS NULL")
+      .get(tenant, id);
     if (!c) {
-      errors.push(`MISSING case ${tenant}/${id}`);
+      errors.push(`MISSING memory entry ${tenant}/${id}`);
       continue;
     }
-    if (c.kind !== "memory") errors.push(`${tenant}/${id}: kind=${c.kind}, expected memory`);
+    const meta = JSON.parse(c.meta_json || "{}");
     const expArchived = src.status === "deprecated" ? 1 : 0;
-    if (c.archived !== expArchived) errors.push(`${tenant}/${id}: archived=${c.archived}, expected ${expArchived}`);
-    const expPinned = src.meta && src.meta.pinned ? 1 : 0;
-    if (c.pinned !== expPinned) errors.push(`${tenant}/${id}: pinned=${c.pinned}, expected ${expPinned}`);
-    if (expPinned === 1 && c.pinned === 1) pinnedMatched++;
+    if (Number(c.archived) !== expArchived) errors.push(`${tenant}/${id}: archived=${c.archived}, expected ${expArchived}`);
+    const expPinned = Boolean(src.meta && src.meta.pinned);
+    const gotPinned = Boolean(meta.pinned);
+    if (gotPinned !== expPinned) errors.push(`${tenant}/${id}: pinned=${gotPinned}, expected ${expPinned}`);
+    if (expPinned && gotPinned) pinnedMatched++;
     const expDesc = normDesc(src.meta && src.meta.description);
-    if (c.description !== expDesc) errors.push(`${tenant}/${id}: description mismatch`);
+    const gotDesc = typeof meta.description === "string" ? meta.description : "";
+    if (gotDesc !== expDesc) errors.push(`${tenant}/${id}: description mismatch`);
 
     const files = db
-      .prepare("SELECT filename, body, revision FROM files WHERE tenant = ? AND case_id = ? AND deleted = 0")
+      .prepare("SELECT filename, body, revision FROM files WHERE tenant = ? AND namespace = 'memory' AND entry_id = ? AND deleted_at IS NULL")
       .all(tenant, id);
     if (files.length !== 1 || files[0].filename !== "index.md") {
       errors.push(`${tenant}/${id}: expected single index.md, got ${files.map((f) => f.filename).join(",")}`);
@@ -86,7 +90,9 @@ function normDesc(raw) {
   // Strict conservation: ensure no extra unexpected memory cards for exported tenants
   const exportedTenants = new Set([...expected.keys()].map((k) => k.split("\0")[0]));
   for (const t of exportedTenants) {
-    const dbCount = db.prepare("SELECT COUNT(*) AS n FROM cases WHERE tenant = ? AND kind = 'memory'").get(t).n;
+    const dbCount = db
+      .prepare("SELECT COUNT(*) AS n FROM entries WHERE tenant = ? AND namespace = 'memory' AND deleted_at IS NULL")
+      .get(t).n;
     const expCount = [...expected.keys()].filter((k) => k.startsWith(`${t}\0`)).length;
     if (dbCount < expCount) {
       errors.push(`tenant=${t}: DB memory count ${dbCount} < expected ${expCount}`);
