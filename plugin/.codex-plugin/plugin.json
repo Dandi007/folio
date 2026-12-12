@@ -1,7 +1,7 @@
 {
   "name": "folio",
-  "version": "1.0.0",
-  "description": "Folio MCP server and core ckpt / handover skill for multi-tenant Case workspaces.",
+  "version": "1.1.0",
+  "description": "Folio MCP server and orthogonal Skill suite (ckpt, report, curate) for multi-tenant Case workspaces.",
   "author": {
     "name": "Dandi007",
     "url": "https://github.com/Dandi007"
@@ -11,21 +11,25 @@
   "keywords": [
     "folio",
     "ckpt",
+    "report",
+    "curate",
     "handover",
     "case"
   ],
   "skills": "./skills/",
   "interface": {
     "displayName": "Folio",
-    "shortDescription": "Case workspace MCP server and ckpt handover skill.",
-    "longDescription": "Multi-tenant Folio Case workspace MCP server and ckpt / handover skill.",
+    "shortDescription": "Case workspace MCP server and ckpt / report / curate Skills.",
+    "longDescription": "Multi-tenant Folio Case workspace MCP server and orthogonal Skill suite covering checkpoint/handover (ckpt), read-only resume/reporting (report), and Case hygiene (curate).",
     "developerName": "Dandi007",
     "category": "Productivity",
     "capabilities": [
       "Skills"
     ],
     "defaultPrompt": [
-      "Use folio:ckpt to checkpoint and hand over this Case."
+      "Use folio:ckpt to checkpoint, hand over, or close this Case.",
+      "Use folio:report to resume this Case and brief current status.",
+      "Use folio:curate to slim, merge, or archive Cases."
     ]
   },
   "mcpServers": "./.mcp.json"
