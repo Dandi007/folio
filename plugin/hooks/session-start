@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SessionStart hook: fetch tenant-scoped <memory-index> JSON from Folio HTTP API.
+# Token resolution: FOLIO_TOKEN env var, or ~/.config/folio/token file.
+set -uo pipefail
+
+URL="${FOLIO_URL:-http://127.0.0.1:5630}"
+TOKEN="${FOLIO_TOKEN:-}"
+[ -z "$TOKEN" ] && [ -r "${HOME}/.config/folio/token" ] && TOKEN="$(tr -d '[:space:]' < "${HOME}/.config/folio/token")"
+
+if [ -n "$TOKEN" ] && out="$(curl -fsS --max-time 3 -H "Authorization: Bearer ${TOKEN}" "${URL}/v1/memory/index" 2>/dev/null)" && [ -n "$out" ]; then
+    printf '%s\n' "$out"
+else
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"<memory-index>本次记忆索引未注入，可按需用 folio_search(kind=\"memory\") / folio_list(kind=\"memory\") / folio_read 查询。</memory-index>"}}'
+fi
