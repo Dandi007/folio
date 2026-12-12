@@ -1,4 +1,4 @@
-import { FolioError, type EditOp, type FolioWarning } from "./types.js";
+import { FolioError, type CaseKind, type CaseKindFilter, type EditOp, type FolioWarning } from "./types.js";
 
 export const INDEX_FILENAME = "index.md";
 export const GOLDEN_ORDER_FILENAME = "golden-order.md";
@@ -38,6 +38,31 @@ export function validateTitle(title: unknown): string {
     throw new FolioError("INVALID_INPUT", "title must be at most 300 characters");
   }
   return title;
+}
+
+export function validateCaseKind(kind: unknown): CaseKind {
+  if (kind === undefined) return "case";
+  if (kind === "case" || kind === "memory") return kind;
+  throw new FolioError("INVALID_INPUT", "kind must be 'case' or 'memory'");
+}
+
+export function validateCaseKindFilter(kind: unknown, fallback: CaseKindFilter): CaseKindFilter {
+  if (kind === undefined) return fallback;
+  if (kind === "case" || kind === "memory" || kind === "all") return kind;
+  throw new FolioError("INVALID_INPUT", "kind must be 'case', 'memory', or 'all'");
+}
+
+export function validateDescription(description: unknown): string {
+  if (description === undefined) return "";
+  if (typeof description !== "string") {
+    throw new FolioError("INVALID_INPUT", "description must be a string");
+  }
+  assertNoNul("description", description);
+  const normalized = description.replace(/[\r\n\u2028\u2029]+/g, " ").trim();
+  if (normalized.length > 600) {
+    throw new FolioError("INVALID_INPUT", "description must be at most 600 characters");
+  }
+  return normalized;
 }
 
 export function validateFilename(filename: unknown): string {
@@ -101,8 +126,14 @@ export function checkIndexSizeWarning(filename: string, bytes: number): FolioWar
   return [];
 }
 
-export function buildDefaultIndex(title: string): string {
+export function buildDefaultIndex(title: string, kind: CaseKind = "case"): string {
   const locale = (process.env.FOLIO_DEFAULT_LOCALE ?? "en").toLowerCase();
+  if (kind === "memory") {
+    if (locale === "zh") {
+      return `# ${title}\n\n## Fact\n\n## How to Verify\n\n## References\n`;
+    }
+    return `# ${title}\n\n## Fact\n\n## How to Verify\n\n## References\n`;
+  }
   if (locale === "zh") {
     return `# ${title}\n\n## 目标\n\n## 当前状态\n\n## 下一步\n`;
   }

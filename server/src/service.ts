@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { FolioStore } from "./store/interface.js";
-import { FolioError, type ActorContext, type EditOp, type FolioWarning } from "./types.js";
+import { FolioError, type ActorContext, type CaseKind, type CaseKindFilter, type EditOp, type FolioWarning } from "./types.js";
 import {
   APPEND_ONLY_FILES,
   appendLedgerBlock,
@@ -18,6 +18,9 @@ import {
   renderGoldenOrderEntry,
   renderHistoryEntry,
   sliceLineRange,
+  validateCaseKind,
+  validateCaseKindFilter,
+  validateDescription,
   validateFileBody,
   validateFilename,
   validateNonEmptyText,
@@ -25,8 +28,9 @@ import {
   validateTitle,
 } from "./validation.js";
 
-function generateCaseId(): string {
-  return `c-${randomBytes(4).toString("hex")}`;
+function generateCaseId(kind: CaseKind = "case"): string {
+  const prefix = kind === "memory" ? "m" : "c";
+  return `${prefix}-${randomBytes(4).toString("hex")}`;
 }
 
 function assertWriteScope(actor: ActorContext): void {
@@ -42,6 +46,8 @@ export class FolioService {
     actor: ActorContext,
     params: {
       case_id?: string;
+      kind?: CaseKindFilter;
+      pinned?: boolean;
       updated_since?: string;
       tag?: string;
       include_archived?: boolean;
@@ -69,7 +75,10 @@ export class FolioService {
         case_id: c.id,
         case: {
           id: c.id,
+          kind: c.kind,
           title: c.title,
+          description: c.description,
+          pinned: c.pinned,
           archived: c.archived,
           tags: c.tags,
           revision: c.revision,
@@ -82,6 +91,10 @@ export class FolioService {
       };
     }
 
+    const kind = validateCaseKindFilter(params.kind, "case");
+    if (params.pinned !== undefined && typeof params.pinned !== "boolean") {
+      throw new FolioError("INVALID_INPUT", "pinned must be a boolean");
+    }
     if (params.include_archived !== undefined && typeof params.include_archived !== "boolean") {
       throw new FolioError("INVALID_INPUT", "include_archived must be a boolean");
     }
@@ -95,6 +108,8 @@ export class FolioService {
 
     const res = this.store.listCases({
       tenant: actor.tenant,
+      kind,
+      pinned: params.pinned,
       updated_since: updatedSince,
       tag: params.tag,
       include_archived: Boolean(params.include_archived),
@@ -105,7 +120,10 @@ export class FolioService {
     return {
       cases: res.cases.map((c) => ({
         id: c.id,
+        kind: c.kind,
         title: c.title,
+        description: c.description,
+        pinned: c.pinned,
         archived: c.archived,
         tags: c.tags,
         revision: c.revision,
@@ -120,11 +138,12 @@ export class FolioService {
 
   search(
     actor: ActorContext,
-    params: { q: string; case_id?: string; include_archived?: boolean; limit?: number },
+    params: { q: string; case_id?: string; kind?: CaseKindFilter; include_archived?: boolean; limit?: number },
   ) {
     if (typeof params.q !== "string" || params.q.trim().length === 0) {
       throw new FolioError("INVALID_INPUT", "q must be a non-empty string");
     }
+    const kind = validateCaseKindFilter(params.kind, "all");
     if (params.include_archived !== undefined && typeof params.include_archived !== "boolean") {
       throw new FolioError("INVALID_INPUT", "include_archived must be a boolean");
     }
@@ -144,10 +163,41 @@ export class FolioService {
       tenant: actor.tenant,
       q: params.q,
       case_id: params.case_id,
+      kind,
       include_archived: params.include_archived !== undefined ? params.include_archived : Boolean(params.case_id),
       limit,
     });
     return { hits };
+  }
+
+  getMemoryIndex(actor: ActorContext) {
+    const data = this.store.getMemoryIndexData(actor.tenant);
+    const lines: string[] = [
+      "<memory-index>",
+      `## Memory (tenant: ${actor.tenant}) — ${data.active_count} active cards`,
+      `本索引为置顶事实卡（pinned）；全量清单用 folio_list(kind="memory")，检索用 folio_search(kind="memory")，整卡用 folio_read(case_id)（Folio MCP）`,
+    ];
+    for (const card of data.pinned) {
+      lines.push(`- [${card.id}] ${card.title}${card.description ? ` — ${card.description}` : ""}`);
+    }
+    const remaining = Math.max(0, data.active_count - data.pinned.length);
+    if (remaining > 0) {
+      lines.push(`（另有 ${remaining} 张未列出：用 folio_list(kind="memory") 或 folio_search(kind="memory") 查询）`);
+    }
+    lines.push("</memory-index>");
+    const markdown = lines.join("\n");
+    return {
+      tenant: actor.tenant,
+      active_count: data.active_count,
+      pinned_count: data.pinned.length,
+      markdown,
+      hook_payload: {
+        hookSpecificOutput: {
+          hookEventName: "SessionStart",
+          additionalContext: markdown,
+        },
+      },
+    };
   }
 
   read(
@@ -214,26 +264,42 @@ export class FolioService {
 
   createCase(
     actor: ActorContext,
-    params: { title: string; index_body?: string; tags?: string[] },
+    params: {
+      title: string;
+      kind?: CaseKind;
+      description?: string;
+      pinned?: boolean;
+      index_body?: string;
+      tags?: string[];
+    },
   ) {
     assertWriteScope(actor);
+    const kind = validateCaseKind(params.kind);
     const title = validateTitle(params.title);
+    const description = validateDescription(params.description);
+    if (params.pinned !== undefined && typeof params.pinned !== "boolean") {
+      throw new FolioError("INVALID_INPUT", "pinned must be a boolean");
+    }
+    const pinned = Boolean(params.pinned);
     const tags = normalizeTags(params.tags);
-    const rawIndex = params.index_body === undefined ? buildDefaultIndex(title) : params.index_body;
+    const rawIndex = params.index_body === undefined ? buildDefaultIndex(title, kind) : params.index_body;
     const validatedIndex = validateFileBody(rawIndex);
     const warnings = checkIndexSizeWarning(INDEX_FILENAME, validatedIndex.bytes);
 
     return this.store.withWriteTx(() => {
       const now = new Date().toISOString();
-      let id = generateCaseId();
+      let id = generateCaseId(kind);
       while (this.store.getCase(actor.tenant, id) !== null) {
-        id = generateCaseId();
+        id = generateCaseId(kind);
       }
 
       const caseRec = {
         id,
         tenant: actor.tenant,
+        kind,
         title,
+        description,
+        pinned,
         archived: false,
         tags,
         revision: 1,
@@ -260,27 +326,32 @@ export class FolioService {
         updated_by: actor.actor,
       });
 
-      for (const ledger of [GOLDEN_ORDER_FILENAME, HISTORY_FILENAME]) {
-        this.store.upsertFileAndSnapshot({
-          tenant: actor.tenant,
-          case_id: id,
-          filename: ledger,
-          body: "",
-          revision: 1,
-          lines: 0,
-          bytes: 0,
-          deleted: false,
-          next_entry_no: 1,
-          created_at: now,
-          updated_at: now,
-          created_by: actor.actor,
-          updated_by: actor.actor,
-        });
+      if (kind === "case") {
+        for (const ledger of [GOLDEN_ORDER_FILENAME, HISTORY_FILENAME]) {
+          this.store.upsertFileAndSnapshot({
+            tenant: actor.tenant,
+            case_id: id,
+            filename: ledger,
+            body: "",
+            revision: 1,
+            lines: 0,
+            bytes: 0,
+            deleted: false,
+            next_entry_no: 1,
+            created_at: now,
+            updated_at: now,
+            created_by: actor.actor,
+            updated_by: actor.actor,
+          });
+        }
       }
 
       return {
         id: caseRec.id,
+        kind: caseRec.kind,
         title: caseRec.title,
+        description: caseRec.description,
+        pinned: caseRec.pinned,
         archived: caseRec.archived,
         tags: caseRec.tags,
         revision: caseRec.revision,
@@ -299,6 +370,8 @@ export class FolioService {
       case_id: string;
       expected_revision: number;
       title?: string;
+      description?: string;
+      pinned?: boolean;
       archived?: boolean;
       tags?: string[];
     },
@@ -323,6 +396,12 @@ export class FolioService {
       }
 
       const nextTitle = params.title === undefined ? existing.title : validateTitle(params.title);
+      const nextDescription =
+        params.description === undefined ? existing.description : validateDescription(params.description);
+      if (params.pinned !== undefined && typeof params.pinned !== "boolean") {
+        throw new FolioError("INVALID_INPUT", "pinned must be a boolean");
+      }
+      const nextPinned = params.pinned === undefined ? existing.pinned : params.pinned;
       if (params.archived !== undefined && typeof params.archived !== "boolean") {
         throw new FolioError("INVALID_INPUT", "archived must be a boolean");
       }
@@ -333,6 +412,8 @@ export class FolioService {
 
       this.store.updateCaseMeta(actor.tenant, existing.id, {
         title: nextTitle,
+        description: nextDescription,
+        pinned: nextPinned,
         archived: nextArchived,
         tags: nextTags,
         revision: nextRevision,
@@ -342,7 +423,10 @@ export class FolioService {
 
       return {
         id: existing.id,
+        kind: existing.kind,
         title: nextTitle,
+        description: nextDescription,
+        pinned: nextPinned,
         archived: nextArchived,
         tags: nextTags,
         revision: nextRevision,
@@ -372,6 +456,12 @@ export class FolioService {
       const c = this.store.getCase(actor.tenant, params.case_id);
       if (!c) {
         throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
+      }
+      if (c.kind === "memory" && filename !== INDEX_FILENAME) {
+        throw new FolioError(
+          "INVALID_INPUT",
+          `Memory card '${c.id}' is a single-file record and only allows '${INDEX_FILENAME}'`,
+        );
       }
 
       const existing = this.store.getFile(actor.tenant, c.id, filename, true);
@@ -446,6 +536,12 @@ export class FolioService {
       if (!c) {
         throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
       }
+      if (c.kind === "memory" && filename !== INDEX_FILENAME) {
+        throw new FolioError(
+          "INVALID_INPUT",
+          `Memory card '${c.id}' is a single-file record and only allows '${INDEX_FILENAME}'`,
+        );
+      }
       const existing = this.store.getFile(actor.tenant, c.id, filename, false);
       if (!existing) {
         throw new FolioError("NOT_FOUND", `File '${c.id}/${filename}' not found`);
@@ -511,6 +607,12 @@ export class FolioService {
       const c = this.store.getCase(actor.tenant, params.case_id);
       if (!c) {
         throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
+      }
+      if (c.kind === "memory" && filename !== INDEX_FILENAME) {
+        throw new FolioError(
+          "INVALID_INPUT",
+          `Memory card '${c.id}' is a single-file record and only allows '${INDEX_FILENAME}'`,
+        );
       }
       const existing = this.store.getFile(actor.tenant, c.id, filename, false);
       if (!existing) {
@@ -581,6 +683,12 @@ export class FolioService {
       if (!c) {
         throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
       }
+      if (c.kind === "memory") {
+        throw new FolioError(
+          "INVALID_INPUT",
+          `Memory card '${c.id}' is a single-file final-state record and does not support golden-order.md`,
+        );
+      }
       const ledger = this.store.getFile(actor.tenant, c.id, GOLDEN_ORDER_FILENAME, false);
       if (!ledger) {
         throw new FolioError("NOT_FOUND", `Ledger '${GOLDEN_ORDER_FILENAME}' missing in case '${c.id}'`);
@@ -645,6 +753,12 @@ export class FolioService {
       const c = this.store.getCase(actor.tenant, params.case_id);
       if (!c) {
         throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
+      }
+      if (c.kind === "memory") {
+        throw new FolioError(
+          "INVALID_INPUT",
+          `Memory card '${c.id}' is a single-file final-state record and does not support history.md`,
+        );
       }
       const ledger = this.store.getFile(actor.tenant, c.id, HISTORY_FILENAME, false);
       if (!ledger) {

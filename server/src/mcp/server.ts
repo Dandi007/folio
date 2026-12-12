@@ -7,11 +7,13 @@ const READ_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "folio_list",
     description:
-      "List non-archived Cases sorted by updated_at descending (when case_id is omitted), or return Case metadata alongside all flat files inside a Case (including index.md, golden-order.md, history.md, and free docs).",
+      "List non-archived Cases sorted by updated_at descending (defaults to kind='case'; pass kind='memory' for Memory Cards or kind='all' for both), or return Case metadata alongside files when case_id is provided.",
     inputSchema: {
       type: "object",
       properties: {
         case_id: { type: "string" },
+        kind: { type: "string", enum: ["case", "memory", "all"] },
+        pinned: { type: "boolean" },
         updated_since: { type: "string" },
         tag: { type: "string" },
         include_archived: { type: "boolean" },
@@ -24,12 +26,13 @@ const READ_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "folio_search",
     description:
-      "Full-text search across Cases or within a single Case (covering index.md, ledgers, and free docs), returning line-numbered hits.",
+      "Full-text search across Cases and Memory Cards (defaults to kind='all'; filter with kind='case' or kind='memory'), or within a single Case, returning line-numbered hits.",
     inputSchema: {
       type: "object",
       properties: {
         q: { type: "string" },
         case_id: { type: "string" },
+        kind: { type: "string", enum: ["case", "memory", "all"] },
         include_archived: { type: "boolean" },
         limit: { type: "integer" },
       },
@@ -59,11 +62,15 @@ const READ_TOOL_DEFINITIONS: Tool[] = [
 const WRITE_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "folio_create_case",
-    description: "Create a new Case and scaffold index.md, golden-order.md, and history.md.",
+    description:
+      "Create a new Case (kind='case', default, scaffolds index.md + golden-order.md + history.md with c-* ID) or single-file Memory Card (kind='memory', scaffolds index.md only with m-* ID).",
     inputSchema: {
       type: "object",
       properties: {
         title: { type: "string" },
+        kind: { type: "string", enum: ["case", "memory"] },
+        description: { type: "string" },
+        pinned: { type: "boolean" },
         index_body: { type: "string" },
         tags: { type: "array", items: { type: "string" } },
       },
@@ -73,13 +80,15 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
   },
   {
     name: "folio_update_case",
-    description: "Update Case-level metadata (title, archived, tags) with optimistic revision CAS.",
+    description: "Update Case or Memory Card metadata (title, description, pinned, archived, tags) with optimistic revision CAS.",
     inputSchema: {
       type: "object",
       properties: {
         case_id: { type: "string" },
         expected_revision: { type: "integer" },
         title: { type: "string" },
+        description: { type: "string" },
+        pinned: { type: "boolean" },
         archived: { type: "boolean" },
         tags: { type: "array", items: { type: "string" } },
       },
@@ -179,10 +188,9 @@ const WRITE_TOOL_NAMES = new Set(WRITE_TOOL_DEFINITIONS.map((t) => t.name));
 
 function buildInstructions(actor: ActorContext): string {
   const base = [
-    "Folio externalized context archive:",
-    "- Start with folio_read(case_id) to read the one-page index.md before selectively reading free docs.",
-    "- Distill and align human constraints before calling folio_add_golden_order.",
-    "- On milestones or handoffs, append progress to history.md, update authoritative free docs, and refresh index.md to final state.",
+    "Folio externalized context archive (Cases + single-file Memory Cards):",
+    "- Work Cases (kind='case', c-*): start with folio_read(case_id) to read index.md before selectively reading free docs; align constraints before folio_add_golden_order; append milestones to history.md and keep index.md final-state.",
+    "- Memory Cards (kind='memory', m-*): single-file verifiable facts stored in index.md only (list with folio_list(kind='memory'), search with folio_search(kind='memory'), update via folio_edit_doc/folio_write_doc on index.md).",
   ];
   if (actor.scope !== "write") {
     base.push("- Read-only session: inspect and apply existing context only; do not attempt writes.");

@@ -154,6 +154,7 @@ run_core_http() {
     tests/05-multitenant-auth.e2e.ts
     tests/06-protocol-robustness.e2e.ts
     tests/09-stateful-pbt.e2e.ts
+    tests/10-memory-kind.e2e.ts
   )
   if [[ -n "${E2E_ONLY_TESTS:-}" ]]; then
     read -r -a test_files <<< "${E2E_ONLY_TESTS}"
@@ -344,7 +345,8 @@ run_stdio() {
       tests/03-search-and-listing.e2e.ts \
       tests/04-concurrency-cas.e2e.ts \
       tests/06-protocol-robustness.e2e.ts \
-      tests/09-stateful-pbt.e2e.ts
+      tests/09-stateful-pbt.e2e.ts \
+      tests/10-memory-kind.e2e.ts
 }
 
 case "${MODE}" in

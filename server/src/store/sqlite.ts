@@ -1,13 +1,31 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { FolioError, type CaseRecord, type FileRecord, type FileSnapshotRecord, type SearchHit, type TokenRecord } from "../types.js";
-import type { FileMetaRecord, FolioStore, ListCasesFilter, ListCasesResult, SearchFilter } from "./interface.js";
+import {
+  FolioError,
+  type CaseKind,
+  type CaseRecord,
+  type FileRecord,
+  type FileSnapshotRecord,
+  type SearchHit,
+  type TokenRecord,
+} from "../types.js";
+import type {
+  FileMetaRecord,
+  FolioStore,
+  ListCasesFilter,
+  ListCasesResult,
+  MemoryIndexData,
+  SearchFilter,
+} from "./interface.js";
 
 interface RawCaseRow {
   tenant: string;
   id: string;
+  kind: string;
   title: string;
+  description: string;
+  pinned: number;
   archived: number;
   tags_json: string;
   revision: number;
@@ -15,6 +33,10 @@ interface RawCaseRow {
   updated_at: string;
   created_by: string;
   updated_by: string;
+}
+
+interface RawSearchFileRow extends RawFileRow {
+  case_kind: string;
 }
 
 interface RawFileRow {
@@ -76,10 +98,14 @@ function decodeCursor(cursor: string): { updatedAt: string; id: string } {
 }
 
 function toCase(row: RawCaseRow): CaseRecord {
+  const kind: CaseKind = row.kind === "memory" ? "memory" : "case";
   return {
     id: row.id,
     tenant: row.tenant,
+    kind,
     title: row.title,
+    description: row.description ?? "",
+    pinned: Boolean(row.pinned),
     archived: row.archived !== 0,
     tags: JSON.parse(row.tags_json) as string[],
     revision: row.revision,
@@ -173,7 +199,10 @@ export class SqliteFolioStore implements FolioStore {
       CREATE TABLE IF NOT EXISTS cases (
         tenant TEXT NOT NULL,
         id TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'case',
         title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        pinned INTEGER NOT NULL DEFAULT 0,
         archived INTEGER NOT NULL DEFAULT 0,
         tags_json TEXT NOT NULL DEFAULT '[]',
         revision INTEGER NOT NULL DEFAULT 1,
@@ -233,6 +262,26 @@ export class SqliteFolioStore implements FolioStore {
       );
 
       CREATE INDEX IF NOT EXISTS idx_tokens_tenant ON tokens (tenant);
+    `);
+
+    // Seamlessly upgrade pre-v1.1 `cases` tables missing kind/description/pinned columns
+    const caseCols = new Set(
+      (this.db.prepare("PRAGMA table_info(cases)").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    if (!caseCols.has("kind")) {
+      this.db.exec("ALTER TABLE cases ADD COLUMN kind TEXT NOT NULL DEFAULT 'case';");
+    }
+    if (!caseCols.has("description")) {
+      this.db.exec("ALTER TABLE cases ADD COLUMN description TEXT NOT NULL DEFAULT '';");
+    }
+    if (!caseCols.has("pinned")) {
+      this.db.exec("ALTER TABLE cases ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;");
+    }
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_cases_kind_recency
+        ON cases (tenant, kind, archived, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_cases_memory_pinned
+        ON cases (tenant, kind, archived, pinned, title);
     `);
 
     // Ensure external-content FTS5 schema; seamlessly upgrade legacy non-external-content tables
@@ -349,13 +398,16 @@ export class SqliteFolioStore implements FolioStore {
   insertCase(c: CaseRecord): void {
     this.db
       .prepare(
-        `INSERT INTO cases (tenant, id, title, archived, tags_json, revision, created_at, updated_at, created_by, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO cases (tenant, id, kind, title, description, pinned, archived, tags_json, revision, created_at, updated_at, created_by, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         c.tenant,
         c.id,
+        c.kind,
         c.title,
+        c.description,
+        c.pinned ? 1 : 0,
         c.archived ? 1 : 0,
         JSON.stringify(c.tags),
         c.revision,
@@ -369,16 +421,27 @@ export class SqliteFolioStore implements FolioStore {
   updateCaseMeta(
     tenant: string,
     caseId: string,
-    patch: { title: string; archived: boolean; tags: string[]; revision: number; updated_at: string; updated_by: string },
+    patch: {
+      title: string;
+      description: string;
+      pinned: boolean;
+      archived: boolean;
+      tags: string[];
+      revision: number;
+      updated_at: string;
+      updated_by: string;
+    },
   ): void {
     this.db
       .prepare(
         `UPDATE cases
-         SET title = ?, archived = ?, tags_json = ?, revision = ?, updated_at = ?, updated_by = ?
+         SET title = ?, description = ?, pinned = ?, archived = ?, tags_json = ?, revision = ?, updated_at = ?, updated_by = ?
          WHERE tenant = ? AND id = ?`,
       )
       .run(
         patch.title,
+        patch.description,
+        patch.pinned ? 1 : 0,
         patch.archived ? 1 : 0,
         JSON.stringify(patch.tags),
         patch.revision,
@@ -400,6 +463,14 @@ export class SqliteFolioStore implements FolioStore {
     const clauses: string[] = ["tenant = ?"];
     const params: Array<string | number> = [filter.tenant];
 
+    if (filter.kind && filter.kind !== "all") {
+      clauses.push("kind = ?");
+      params.push(filter.kind);
+    }
+    if (filter.pinned !== undefined) {
+      clauses.push("pinned = ?");
+      params.push(filter.pinned ? 1 : 0);
+    }
     if (!filter.include_archived) {
       clauses.push("archived = 0");
     }
@@ -435,6 +506,21 @@ export class SqliteFolioStore implements FolioStore {
     }
 
     return { cases: matched, next_cursor: nextCursor };
+  }
+
+  getMemoryIndexData(tenant: string): MemoryIndexData {
+    const countRow = this.db
+      .prepare("SELECT COUNT(*) AS n FROM cases WHERE tenant = ? AND kind = 'memory' AND archived = 0")
+      .get(tenant) as { n: number };
+    const pinnedRows = this.db
+      .prepare(
+        "SELECT * FROM cases WHERE tenant = ? AND kind = 'memory' AND archived = 0 AND pinned = 1 ORDER BY title ASC, id ASC",
+      )
+      .all(tenant) as unknown as RawCaseRow[];
+    return {
+      active_count: Number(countRow?.n ?? 0),
+      pinned: pinnedRows.map(toCase),
+    };
   }
 
   getFile(tenant: string, caseId: string, filename: string, includeDeleted = false): FileRecord | null {
@@ -568,6 +654,29 @@ export class SqliteFolioStore implements FolioStore {
     }
   }
 
+  insertFileSnapshot(snap: FileSnapshotRecord): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO file_snapshots (
+           tenant, case_id, filename, revision, body, lines, bytes,
+           created_at, updated_at, created_by, updated_by
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        snap.tenant,
+        snap.case_id,
+        snap.filename,
+        snap.revision,
+        snap.body,
+        snap.lines,
+        snap.bytes,
+        snap.created_at,
+        snap.updated_at,
+        snap.created_by,
+        snap.updated_by,
+      );
+  }
+
   markFileDeleted(tenant: string, caseId: string, filename: string, updatedAt: string, updatedBy: string): void {
     const prev = this.db
       .prepare("SELECT rowid, body, deleted FROM files WHERE tenant = ? AND case_id = ? AND filename = ?")
@@ -601,7 +710,7 @@ export class SqliteFolioStore implements FolioStore {
 
     const useFts = [...q].length >= 3;
     const params: Array<string | number> = [];
-    let rows: RawFileRow[] = [];
+    let rows: RawSearchFileRow[] = [];
 
     if (useFts) {
       const phrase = escapeFtsPhrase(q);
@@ -611,6 +720,10 @@ export class SqliteFolioStore implements FolioStore {
         "AND f.tenant = ?",
       ];
       params.push(phrase, filter.tenant);
+      if (filter.kind && filter.kind !== "all") {
+        clauses.push("AND c.kind = ?");
+        params.push(filter.kind);
+      }
       if (!filter.include_archived) {
         clauses.push("AND c.archived = 0");
       }
@@ -621,7 +734,7 @@ export class SqliteFolioStore implements FolioStore {
       params.push(filter.limit);
 
       const sql = `
-        SELECT f.*
+        SELECT f.*, c.kind AS case_kind
         FROM files_fts
         JOIN files f
           ON f.rowid = files_fts.rowid
@@ -633,7 +746,7 @@ export class SqliteFolioStore implements FolioStore {
         LIMIT ?
       `;
       try {
-        rows = this.db.prepare(sql).all(...params) as unknown as RawFileRow[];
+        rows = this.db.prepare(sql).all(...params) as unknown as RawSearchFileRow[];
       } catch (err) {
         const msg = String(err);
         if (msg.includes("fts5") || msg.includes("syntax error")) {
@@ -650,6 +763,7 @@ export class SqliteFolioStore implements FolioStore {
       const { line, snippet } = locateFirstHitLine(row.body, q);
       return {
         case_id: row.case_id,
+        kind: row.case_kind === "memory" ? "memory" : "case",
         filename: row.filename,
         line,
         snippet,
@@ -660,9 +774,13 @@ export class SqliteFolioStore implements FolioStore {
     });
   }
 
-  private searchSubstringFallback(filter: SearchFilter, q: string): RawFileRow[] {
+  private searchSubstringFallback(filter: SearchFilter, q: string): RawSearchFileRow[] {
     const clauses: string[] = ["f.deleted = 0", "AND f.tenant = ?", "AND instr(lower(f.body), lower(?)) > 0"];
     const params: Array<string | number> = [filter.tenant, q];
+    if (filter.kind && filter.kind !== "all") {
+      clauses.push("AND c.kind = ?");
+      params.push(filter.kind);
+    }
     if (!filter.include_archived) {
       clauses.push("AND c.archived = 0");
     }
@@ -673,7 +791,7 @@ export class SqliteFolioStore implements FolioStore {
     params.push(filter.limit);
 
     const sql = `
-      SELECT f.*
+      SELECT f.*, c.kind AS case_kind
       FROM files f
       JOIN cases c
         ON c.tenant = f.tenant
@@ -682,7 +800,7 @@ export class SqliteFolioStore implements FolioStore {
       ORDER BY f.updated_at DESC
       LIMIT ?
     `;
-    return this.db.prepare(sql).all(...params) as unknown as RawFileRow[];
+    return this.db.prepare(sql).all(...params) as unknown as RawSearchFileRow[];
   }
 
   rebuildSearchIndex(): number {
