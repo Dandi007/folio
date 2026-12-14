@@ -1,8 +1,3 @@
----
-name: "curate"
-description: "Folio Case Curation and Hygiene skill. Use when slimming bloated Cases or oversized index.md (over 8 KiB), merging fragmented or duplicate Cases, auditing stale active Cases for archiving, or pruning redundant draft and machine-noise free docs."
----
-
 # Folio `curate` (Slim / Merge / Archive Hygiene)
 
 Use `curate` to fight long-term entropy across single or multiple Folio **Cases**—keeping `index.md` concise and final-state, consolidating fragmented Cases, archiving stale work, and pruning noise without losing human intent or verifiable evidence.

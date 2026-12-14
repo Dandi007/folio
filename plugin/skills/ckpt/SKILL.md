@@ -1,11 +1,14 @@
 ---
 name: "ckpt"
-description: "Folio Checkpoint, Handover, and Close skill. Use when opening a Case, capturing newly aligned human constraints mid-session, advancing a milestone, switching sessions, handing off to another collaborator, or closing and archiving a completed Case."
+description: "Folio write-side skill: open/checkpoint/handover/close Cases (c-*), capture human Golden Orders, update Memory Cards (m-*), and curate bloated or duplicate Cases."
 ---
 
-# Folio `ckpt` (Checkpoint / Handover / Close)
+# Folio `ckpt` (Write: Checkpoint / Handover / Remember / Curate)
 
-Use `ckpt` to externalize everything worth keeping from active context into the owning Folio **Case**, so any human or agent can resume immediately without reading chat history.
+Use `ckpt` for all Folio writes:
+- **Memory Cards (`kind="memory"`, `m-*`)**: when recording or updating verifiable recurring facts ("remember this", addresses, conventions, root causes), read [references/remember.md](references/remember.md) and follow it.
+- **Case Curation / Hygiene**: when slimming oversized `index.md` (> 8 KiB), merging duplicate Cases, or auditing stale Active Cases, read [references/curate.md](references/curate.md) and follow it.
+- **Work Cases (`kind="case"`, `c-*`)**: follow the workflow below to externalize active context so any human or agent can resume immediately without reading chat history.
 
 ## 1. Locate or Create the Case
 

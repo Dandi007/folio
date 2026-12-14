@@ -1,8 +1,3 @@
----
-name: "report"
-description: "Folio read-only Resume, Status Report, and Discussion Synthesis skill. Use when resuming or picking up an existing Case, briefing current progress, evidence, and blockers, or synthesizing multi-round discussions for human review."
----
-
 # Folio `report` (Resume / Status Brief / Review Synthesis)
 
 Use `report` to recover context from a Folio **Case**, verify key claims against reality, and present a clear status brief or review synthesis—without mutating the Case.
