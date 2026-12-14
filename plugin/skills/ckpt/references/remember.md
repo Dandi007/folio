@@ -1,8 +1,3 @@
----
-name: remember
-description: Create or update verifiable cross-session Memory Cards (kind="memory", m-*) in Folio, or route task progress to folio:ckpt. Use when asked to "remember this", "update memory", or proactively record verified recurring facts (addresses, paths, conventions, user preferences, incident root causes). Does not write to Wiki or fabricate session history.
----
-
 # Folio Remember — Verifiable Fact Cards (`kind="memory"`)
 
 Memory Cards in Folio are single-file final-state Cases (`kind="memory"`, ID prefix `m-*`) storing only `index.md`. Revision history is preserved automatically in Folio snapshots (`folio_read(..., at_revision=N)`).

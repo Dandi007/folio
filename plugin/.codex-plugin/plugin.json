@@ -1,7 +1,7 @@
 {
   "name": "folio",
-  "version": "1.2.1",
-  "description": "Folio MCP server, SessionStart memory index hook, and orthogonal Skill suite (ckpt, report, curate, remember, recall) for Cases and single-file Memory Cards.",
+  "version": "1.3.0",
+  "description": "Folio MCP server, SessionStart memory index hook, and two-skill suite (ckpt for writes/remember/curate, recall for read-only retrieval/resume/report).",
   "author": {
     "name": "Dandi007",
     "url": "https://github.com/Dandi007"
@@ -11,9 +11,6 @@
   "keywords": [
     "folio",
     "ckpt",
-    "report",
-    "curate",
-    "remember",
     "recall",
     "memory",
     "handover",
@@ -22,19 +19,16 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Folio",
-    "shortDescription": "Case workspace & Memory Card MCP server, SessionStart hook, and ckpt / report / curate / remember / recall Skills.",
-    "longDescription": "Multi-tenant Folio MCP server, SessionStart memory index injection, and orthogonal Skill suite covering checkpoint/handover (ckpt), read-only resume/reporting (report), Case hygiene (curate), verifiable fact cards (remember), and unified recall (recall).",
+    "shortDescription": "Case workspace & Memory Card MCP server, SessionStart hook, and ckpt / recall Skills.",
+    "longDescription": "Multi-tenant Folio MCP server, SessionStart memory index injection, and slim two-skill suite covering write-side checkpoint/remember/curate (ckpt) and read-only recall/resume/reporting (recall).",
     "developerName": "Dandi007",
     "category": "Productivity",
     "capabilities": [
       "Skills"
     ],
     "defaultPrompt": [
-      "Use folio:ckpt to checkpoint, hand over, or close this Case.",
-      "Use folio:report to resume this Case and brief current status.",
-      "Use folio:curate to slim, merge, or archive Cases.",
-      "Use folio:remember to record or update a verifiable Memory Card.",
-      "Use folio:recall to search Memory Cards, Cases, and session history."
+      "Use folio:ckpt to checkpoint, hand over, close, curate, or record a Memory Card.",
+      "Use folio:recall to search Memory Cards/Cases, resume work, or brief current status."
     ]
   },
   "mcpServers": "./.mcp.json",
