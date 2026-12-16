@@ -1,6 +1,6 @@
 ---
-name: recall
-description: Folio read-only skill: retrieve Memory Cards (m-*), Work Cases (c-*), and claude-mem history with citations, resume Cases, brief live-verified status, or synthesize multi-round discussions. Never mutates records or queries Wiki unasked.
+name: "recall"
+description: "Folio read-only skill: retrieve Memory Cards (m-*), Work Cases (c-*), and session history (cocomem L0 / claude-mem L1) with citations, resume Cases, brief live-verified status, or synthesize multi-round discussions. Never mutates records or queries Wiki unasked."
 ---
 
 # Folio `recall` (Read-Only Retrieval, Resume & Status Brief)
@@ -16,8 +16,8 @@ Strictly **read-only**. Routes recall queries cleanly without scanning every bac
 | Stable facts, preferences, env topology, conventions, incident root causes | **Folio Memory Cards** (`m-*`) | `folio_search(q=..., kind="memory")`, `folio_list(kind="memory")`, `folio_read(case_id="m-...")` |
 | Task goals, progress, human Golden Orders, decisions, next steps | **Folio Work Cases** (`c-*`) | `folio_search(q=..., kind="case")`, `folio_list(kind="case")`, `folio_read(case_id="c-...")` |
 | Unsure whether fact or work record | **Folio Unified Search** | `folio_search(q=..., kind="all")` (pass `include_archived=true` for older history) |
-| Cross-session attempts, "what did we try last session" | **claude-mem** (`mcp-search`) | `search` -> `timeline` -> `get_observations` / `get_tool_uses` |
-| Exact dialogue quotes or raw tool outputs | **Native threads / transcripts** | Use T3 `t3_thread_read` or read the local runtime transcript directly |
+| Cross-session summaries / observations (optional L1) | **claude-mem** (`mcp-search`) | `search` -> `timeline` -> `get_observations` / `get_tool_uses` |
+| Exact dialogue quotes or raw tool outputs (L0 truth) | **`cocomem` (L0)** / native transcripts | `cocomem` MCP/CLI (`search` -> `read --raw` / `query`); fallback `t3_thread_read` or local transcript |
 
 Wiki remains independent — do not call Wiki tools unless the user explicitly asks to query Wiki.
 
