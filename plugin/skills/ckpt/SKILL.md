@@ -24,12 +24,12 @@ Use `ckpt` for all Folio writes:
    - Only call `folio_delete_doc` within authorized scope and record the removal in `history.md` first.
 
 3. **One-Page Cover (`index.md`, ≤ 8 KiB)**
-   - Execute handover updates in order: flush `golden-order.md` → sync final-state free docs → append `history.md` → refresh `index.md`.
+   - Execute handover updates in order: flush `golden-order.md` → append `history.md` → sync final-state free docs → refresh `index.md`.
    - Refresh `index.md` on every milestone/handover with: **Goal**, **Current Status**, **Key Constraints / Decision Pointers** (cite `golden-order.md #n`), **Open Questions & Agent Inferences** (clearly separated from human decisions), **Next Steps**, and **File Directory** (matching `folio_list(case_id)`). See [references/index-example.md](references/index-example.md).
 
 ## Operating Rules
 - **Reuse first & read selectively**: check `folio_list` / `folio_search` before `folio_create_case`; read `index.md`, `golden-order.md`, and targeted ranges rather than dumping whole Cases.
-- **Concurrency safety (`REVISION_CONFLICT`)**: on any revision conflict, re-read the latest server content and merge concurrent changes carefully without silently dropping others' edits.
+- **Concurrency & edit safety**: reuse each write's returned `revision` on chained edits; expand context lines on `EDIT_AMBIGUOUS`; on `REVISION_CONFLICT`, re-read the latest server content and merge concurrent changes without silently dropping others' edits.
 - **No scratchpads**: never store raw transcripts, intermediate drafts, `.jsonl`/`.log` dumps, or binaries in a Case—reference external L0 session IDs (`cocomem`), repo paths, or PR URLs instead.
 - **No empty checkpoints**: skip writes on pure read-only inspection; paginate full files before any full-file replacement; verify actual deliverables against `golden-order.md` before declaring completion.
 - **Closing / Archiving**: update final-state `index.md`, append closing summary to `history.md`, and archive explicitly via `folio_update_case(case_id, expected_revision, archived: true)` using the Case metadata `revision` from `folio_list` (not `index.md`'s file revision). Writing to an archived Case does not unarchive it.
