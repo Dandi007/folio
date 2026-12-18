@@ -256,31 +256,42 @@ function isNdjsonFile(filePath: string): boolean {
   }
 }
 
-function parseFlags(argv: string[]): { positionals: string[]; flags: Record<string, string | boolean> } {
+function parseFlags(argv: string[]): {
+  positionals: string[];
+  flags: Record<string, string | boolean>;
+  duplicates: string[];
+} {
   const positionals: string[] = [];
   const flags: Record<string, string | boolean> = {};
+  const duplicates: string[] = [];
+  const record = (key: string, val: string | boolean) => {
+    if (Object.hasOwn(flags, key)) {
+      duplicates.push(key);
+    }
+    flags[key] = val;
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg.startsWith("--")) {
       const body = arg.slice(2);
       const eq = body.indexOf("=");
       if (eq !== -1) {
-        flags[body.slice(0, eq)] = body.slice(eq + 1);
+        record(body.slice(0, eq), body.slice(eq + 1));
       } else {
         const key = body;
         const next = argv[i + 1];
         if (next !== undefined && !next.startsWith("--")) {
-          flags[key] = next;
+          record(key, next);
           i++;
         } else {
-          flags[key] = true;
+          record(key, true);
         }
       }
     } else {
       positionals.push(arg);
     }
   }
-  return { positionals, flags };
+  return { positionals, flags, duplicates };
 }
 
 function parseStrictBoolFlag(flags: Record<string, string | boolean>, name: string): boolean {
@@ -293,12 +304,8 @@ function parseStrictBoolFlag(flags: Record<string, string | boolean>, name: stri
   throw new Error(`Invalid boolean value '${v}' for --${name}; expected true/false (or omit value)`);
 }
 
-const GC_BLOBS_ALLOWED_FLAGS = new Set([
-  "offline",
-  "dry-run",
-  "allow-empty-db",
+const GC_BLOBS_VALUE_FLAGS = new Set([
   "older-than-hours",
-  "json",
   "storage",
   "db",
   "pg-url",
@@ -311,6 +318,31 @@ const GC_BLOBS_ALLOWED_FLAGS = new Set([
   "s3-prefix",
   "s3-force-path-style",
 ]);
+
+const GC_BLOBS_ALLOWED_FLAGS = new Set([
+  "offline",
+  "dry-run",
+  "allow-empty-db",
+  "json",
+  ...GC_BLOBS_VALUE_FLAGS,
+]);
+
+function parseGcOlderThanHours(flags: Record<string, string | boolean>): number {
+  const raw = flags["older-than-hours"];
+  if (raw === undefined) return 24;
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    throw new Error("--older-than-hours requires a non-empty non-negative number");
+  }
+  const trimmed = raw.trim();
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) {
+    throw new Error(`Invalid --older-than-hours value '${raw}'; expected a non-negative finite number`);
+  }
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error(`Invalid --older-than-hours value '${raw}'; expected a non-negative finite number`);
+  }
+  return n;
+}
 
 function assertInitializedSqliteForGc(dbPath: string): void {
   if (dbPath === ":memory:") {
@@ -377,7 +409,7 @@ function assertNoSymlinkInPath(targetPath: string): boolean {
 
 async function main() {
   const argv = process.argv.slice(2);
-  const { positionals, flags } = parseFlags(argv);
+  const { positionals, flags, duplicates } = parseFlags(argv);
   const cmd = positionals[0];
   const sub = positionals[1];
   const asJson = Boolean(flags["json"]);
@@ -387,29 +419,39 @@ async function main() {
     return;
   }
 
-  const storage = resolveFolioStorageConfig(argv);
-  const blobCfg = resolveFolioBlobConfig(argv);
   const dryRunFlag = parseStrictBoolFlag(flags, "dry-run");
-  const isMigrationCmd = cmd === "migrate-legacy-sqlite" || cmd === "migrate-docstore" || cmd === "migrate-memory";
-
   if (cmd === "gc-blobs") {
     if (positionals.length > 1) {
       throw new Error(`Unexpected positional argument '${positionals[1]}' for gc-blobs`);
     }
-    for (const k of Object.keys(flags)) {
+    if (duplicates.length > 0) {
+      throw new Error(`Duplicate flag '--${duplicates[0]}' is not allowed for gc-blobs`);
+    }
+    for (const [k, v] of Object.entries(flags)) {
       if (!GC_BLOBS_ALLOWED_FLAGS.has(k)) {
         throw new Error(`Unknown flag '--${k}' for gc-blobs`);
       }
+      if (GC_BLOBS_VALUE_FLAGS.has(k) && (typeof v !== "string" || v.trim().length === 0)) {
+        throw new Error(`Flag '--${k}' requires a non-empty value`);
+      }
     }
-    // Validate strict boolean flags & existing DB BEFORE openFolioVellum can auto-create an empty DB
+    // Validate strict flags before resolving storage/S3 or opening DB
     const offlineConfirmed = parseStrictBoolFlag(flags, "offline");
     parseStrictBoolFlag(flags, "allow-empty-db");
     parseStrictBoolFlag(flags, "json");
+    parseGcOlderThanHours(flags);
     if (!dryRunFlag && !offlineConfirmed) {
       throw new Error(
         "gc-blobs requires --offline (quiesced writers) when deleting objects, or pass --dry-run to inspect candidates safely",
       );
     }
+  }
+
+  const storage = resolveFolioStorageConfig(argv);
+  const blobCfg = resolveFolioBlobConfig(argv);
+  const isMigrationCmd = cmd === "migrate-legacy-sqlite" || cmd === "migrate-docstore" || cmd === "migrate-memory";
+
+  if (cmd === "gc-blobs") {
     if (!blobCfg) {
       throw new Error("gc-blobs requires S3 configuration (FOLIO_S3_ENDPOINT, FOLIO_S3_BUCKET, FOLIO_S3_ACCESS_KEY, FOLIO_S3_SECRET_KEY)");
     }
@@ -528,10 +570,7 @@ async function main() {
           "gc-blobs requires --offline (quiesced writers) when deleting objects, or pass --dry-run to inspect candidates safely",
         );
       }
-      const hoursRaw = typeof flags["older-than-hours"] === "string" ? Number(flags["older-than-hours"]) : 24;
-      if (!Number.isFinite(hoursRaw) || hoursRaw < 0) {
-        throw new Error("--older-than-hours must be a non-negative number");
-      }
+      const hoursRaw = parseGcOlderThanHours(flags);
       const cutoffMs = Date.now() - hoursRaw * 3600 * 1000;
       const referenced = await vellum.listReferencedBlobKeys();
       let scanned = 0;

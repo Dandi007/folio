@@ -203,6 +203,18 @@ run_core_http() {
       echo "[e2e] SECURITY VIOLATION: gc-blobs ran against nonexistent SQLite path!" >&2
       return 1
     fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --db=/data/folio.db --db /data/folio.db --offline --dry-run --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted duplicate --db flags!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run --older-than-hours=0 --db >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted value-less --db flag!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run --older-than-hours= --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted empty --older-than-hours=!" >&2
+      return 1
+    fi
     local gc_json
     gc_json="$(dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run=true --older-than-hours 0 --json)"
     if ! node -e 'const r = JSON.parse(process.argv[1]); if (!r.ok || r.dry_run !== true || r.deleted_objects !== 0 || !(r.referenced_keys > 0) || !(r.scanned_objects >= r.referenced_keys) || typeof r.skipped_unmanaged !== "number") process.exit(1);' "${gc_json}"; then
