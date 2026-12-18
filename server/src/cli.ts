@@ -1,6 +1,23 @@
 #!/usr/bin/env node
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
-import { join, parse, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  createReadStream,
+  createWriteStream,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, extname, join, parse, resolve, sep } from "node:path";
+import { Readable } from "node:stream";
+import { S3BlobStore } from "@dandi007/vellum";
 import { TokenAuth } from "./auth.js";
 import { migrateDocstoreExport, migrateDocstoreNdjsonFile, type DocstoreExportPayload } from "./migrate/docstore.js";
 import {
@@ -10,8 +27,179 @@ import {
 } from "./migrate/legacy-sqlite.js";
 import { migrateMemoryNdjsonFile } from "./migrate/memory.js";
 import { FolioService } from "./service.js";
-import { openFolioVellum, resolveFolioStorageConfig } from "./storage.js";
+import { openFolioVellum, resolveFolioBlobConfig, resolveFolioStorageConfig } from "./storage.js";
 import type { CaseKindFilter, TokenScope } from "./types.js";
+import { validateFilename } from "./validation.js";
+
+const MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".pdf": "application/pdf",
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".zip": "application/zip",
+  ".gz": "application/gzip",
+  ".tar": "application/x-tar",
+  ".tgz": "application/gzip",
+  ".json": "application/json",
+  ".jsonl": "application/x-ndjson",
+  ".csv": "text/csv; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+
+function inferMimeType(filePath: string): string {
+  return MIME_BY_EXT[extname(filePath).toLowerCase()] ?? "application/octet-stream";
+}
+
+function encodeCaseFileUrl(baseUrl: string, caseId: string, remotePath: string): string {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  const encodedPath = remotePath
+    .split("/")
+    .map((s) => encodeURIComponent(s))
+    .join("/");
+  return `${cleanBase}/v1/cases/${encodeURIComponent(caseId)}/files/${encodedPath}`;
+}
+
+async function runAssetCommand(sub: string | undefined, positionals: string[], flags: Record<string, string | boolean>, asJson: boolean): Promise<void> {
+  const baseUrl =
+    (typeof flags["url"] === "string" ? flags["url"] : undefined) ??
+    process.env["FOLIO_BASE_URL"] ??
+    process.env["FOLIO_URL"]?.replace(/\/mcp\/?$/, "");
+  if (!baseUrl) {
+    throw new Error("Missing server URL: pass --url or set FOLIO_BASE_URL / FOLIO_URL");
+  }
+  const token = (typeof flags["token"] === "string" ? flags["token"] : undefined) ?? process.env["FOLIO_TOKEN"];
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers["authorization"] = `Bearer ${token}`;
+  }
+
+  if (sub === "put") {
+    const caseId = (typeof flags["case"] === "string" ? flags["case"] : positionals[2]) ?? "";
+    const remotePath = validateFilename((typeof flags["path"] === "string" ? flags["path"] : positionals[3]) ?? "");
+    const localFile = (typeof flags["file"] === "string" ? flags["file"] : positionals[4]) ?? "";
+    if (!caseId || !localFile) {
+      throw new Error("Usage: folio-cli asset put <case_id> <remote_path> <local_file> [--mime <type>] [--expected-revision <n>] [--url <url>] [--token <token>]");
+    }
+    const st = statSync(localFile);
+    if (!st.isFile()) {
+      throw new Error(`Not a regular file: ${localFile}`);
+    }
+    const mime = typeof flags["mime"] === "string" ? flags["mime"] : inferMimeType(localFile);
+    const expectedRev = typeof flags["expected-revision"] === "string" ? flags["expected-revision"] : undefined;
+    const targetUrl =
+      encodeCaseFileUrl(baseUrl, caseId, remotePath) +
+      (expectedRev !== undefined ? `?expected_revision=${encodeURIComponent(expectedRev)}` : "");
+
+    const bodyStream = Readable.toWeb(createReadStream(localFile)) as unknown as BodyInit;
+    const res = await fetch(targetUrl, {
+      method: "PUT",
+      headers: {
+        ...headers,
+        "content-type": mime,
+        "content-length": String(st.size),
+      },
+      body: bodyStream,
+      duplex: "half",
+    } as RequestInit & { duplex: "half" });
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    console.log(
+      asJson
+        ? JSON.stringify(parsed)
+        : `Uploaded ${caseId}/${remotePath} (rev ${parsed["revision"]}, ${parsed["bytes"]} bytes, sha256=${parsed["sha256"]})`,
+    );
+    return;
+  }
+
+  if (sub === "get") {
+    const caseId = (typeof flags["case"] === "string" ? flags["case"] : positionals[2]) ?? "";
+    const remotePath = validateFilename((typeof flags["path"] === "string" ? flags["path"] : positionals[3]) ?? "");
+    const outFile = (typeof flags["out"] === "string" ? flags["out"] : positionals[4]) ?? "";
+    if (!caseId || !outFile) {
+      throw new Error("Usage: folio-cli asset get <case_id> <remote_path> <out_file> [--at-revision <n>] [--url <url>] [--token <token>]");
+    }
+    const atRev = typeof flags["at-revision"] === "string" ? flags["at-revision"] : undefined;
+    const targetUrl =
+      encodeCaseFileUrl(baseUrl, caseId, remotePath) +
+      (atRev !== undefined ? `?at_revision=${encodeURIComponent(atRev)}` : "");
+
+    const res = await fetch(targetUrl, { method: "GET", headers });
+    if (!res.ok || !res.body) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`HTTP ${res.status}: ${errText}`);
+    }
+    const expectedSha = res.headers.get("x-folio-sha256");
+    const revisionHeader = res.headers.get("x-folio-revision");
+    const absOut = resolve(outFile);
+    mkdirSync(dirname(absOut), { recursive: true });
+    const tmpOut = `${absOut}.tmp-${process.pid}-${Date.now()}`;
+    const hash = createHash("sha256");
+    let totalBytes = 0;
+    const ws = createWriteStream(tmpOut);
+    const reader = res.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          hash.update(value);
+          totalBytes += value.byteLength;
+          if (!ws.write(value)) {
+            await new Promise<void>((r) => ws.once("drain", r));
+          }
+        }
+      }
+      await new Promise<void>((r, rej) => {
+        ws.end((err?: Error | null) => (err ? rej(err) : r()));
+      });
+      const actualSha = hash.digest("hex");
+      if (expectedSha && actualSha !== expectedSha) {
+        throw new Error(`SHA-256 verification failed for ${caseId}/${remotePath}: expected ${expectedSha}, got ${actualSha}`);
+      }
+      renameSync(tmpOut, absOut);
+      const out = {
+        ok: true,
+        case_id: caseId,
+        filename: remotePath,
+        out: absOut,
+        bytes: totalBytes,
+        sha256: actualSha,
+        revision: revisionHeader ? Number(revisionHeader) : undefined,
+      };
+      console.log(asJson ? JSON.stringify(out) : `Downloaded ${caseId}/${remotePath} -> ${absOut} (${totalBytes} bytes, sha256=${actualSha})`);
+    } catch (err) {
+      ws.destroy();
+      try {
+        unlinkSync(tmpOut);
+      } catch {
+        // Ignore cleanup failure
+      }
+      throw err;
+    } finally {
+      reader.releaseLock();
+    }
+    return;
+  }
+
+  throw new Error("Usage: folio-cli asset <put|get> ...");
+}
 
 function isNdjsonFile(filePath: string): boolean {
   if (filePath.endsWith(".ndjson") || filePath.endsWith(".jsonl")) return true;
@@ -98,7 +286,13 @@ async function main() {
   const sub = positionals[1];
   const asJson = Boolean(flags["json"]);
 
+  if (cmd === "asset") {
+    await runAssetCommand(sub, positionals, flags, asJson);
+    return;
+  }
+
   const storage = resolveFolioStorageConfig(argv);
+  const blobCfg = resolveFolioBlobConfig(argv);
   const dryRunFlag = Boolean(flags["dry-run"]);
   const isMigrationCmd = cmd === "migrate-legacy-sqlite" || cmd === "migrate-docstore" || cmd === "migrate-memory";
   const maxBodyFlag = typeof flags["max-body-bytes"] === "string" ? Number(flags["max-body-bytes"]) : undefined;
@@ -118,8 +312,10 @@ async function main() {
     );
   }
 
+  const s3Store = blobCfg ? new S3BlobStore(blobCfg) : undefined;
   const vellum = await openFolioVellum(storage, {
     ...(migrationMaxBytes !== undefined ? { maxBodyBytes: migrationMaxBytes } : {}),
+    ...(s3Store ? { blobs: s3Store } : {}),
     skipAutoUpgrade: dryRunFlag && isMigrationCmd,
   });
   const auth = new TokenAuth(vellum);
@@ -199,6 +395,47 @@ async function main() {
       return;
     }
 
+    if (cmd === "gc-blobs") {
+      if (!s3Store) {
+        throw new Error("gc-blobs requires S3 configuration (FOLIO_S3_ENDPOINT, FOLIO_S3_BUCKET, FOLIO_S3_ACCESS_KEY, FOLIO_S3_SECRET_KEY)");
+      }
+      const hoursRaw = typeof flags["older-than-hours"] === "string" ? Number(flags["older-than-hours"]) : 24;
+      if (!Number.isFinite(hoursRaw) || hoursRaw < 0) {
+        throw new Error("--older-than-hours must be a non-negative number");
+      }
+      const cutoffMs = Date.now() - hoursRaw * 3600 * 1000;
+      const referenced = await vellum.listReferencedBlobKeys();
+      let scanned = 0;
+      let deleted = 0;
+      let skippedRecent = 0;
+      const candidates: string[] = [];
+      for await (const obj of s3Store.listKeys()) {
+        scanned += 1;
+        if (referenced.has(obj.key)) continue;
+        if (obj.lastModified && Date.parse(obj.lastModified) > cutoffMs) {
+          skippedRecent += 1;
+          continue;
+        }
+        candidates.push(obj.key);
+        if (!dryRunFlag) {
+          await s3Store.delete(obj.key);
+          deleted += 1;
+        }
+      }
+      const report = {
+        ok: true,
+        dry_run: dryRunFlag,
+        older_than_hours: hoursRaw,
+        referenced_keys: referenced.size,
+        scanned_objects: scanned,
+        orphan_candidates: candidates.length,
+        skipped_recent: skippedRecent,
+        deleted_objects: deleted,
+      };
+      console.log(asJson ? JSON.stringify(report) : JSON.stringify(report, null, 2));
+      return;
+    }
+
     if (cmd === "rebuild-index") {
       const res = await vellum.rebuildSearchIndex();
       console.log(
@@ -274,16 +511,37 @@ async function main() {
 
       const openFlags = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
       for (const m of metas) {
-        const f = await vellum.entries(foundNs).readFile(actor, caseId, m.filename, {
-          maxLines: Number.MAX_SAFE_INTEGER,
-          maxBytes: Number.MAX_SAFE_INTEGER,
-        });
-        const target = join(outDir, f.filename);
-        const fd = openSync(target, openFlags, 0o600);
-        try {
-          writeFileSync(fd, f.body, "utf8");
-        } finally {
-          closeSync(fd);
+        const target = join(outDir, m.filename);
+        const parentDir = dirname(target);
+        if (!assertNoSymlinkInPath(parentDir)) {
+          mkdirSync(parentDir, { recursive: true, mode: 0o700 });
+          assertNoSymlinkInPath(parentDir);
+        }
+        if (m.contentKind === "binary") {
+          const bin = await vellum.entries(foundNs).readBinaryFile(actor, caseId, m.filename);
+          const fd = openSync(target, openFlags, 0o600);
+          const reader = bin.stream.getReader();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) writeFileSync(fd, value);
+            }
+          } finally {
+            reader.releaseLock();
+            closeSync(fd);
+          }
+        } else {
+          const f = await vellum.entries(foundNs).readFile(actor, caseId, m.filename, {
+            maxLines: Number.MAX_SAFE_INTEGER,
+            maxBytes: Number.MAX_SAFE_INTEGER,
+          });
+          const fd = openSync(target, openFlags, 0o600);
+          try {
+            writeFileSync(fd, f.body, "utf8");
+          } finally {
+            closeSync(fd);
+          }
         }
       }
       const res = { ok: true, case_id: caseId, exported_files: metas.length, out_dir: outDir };
@@ -292,7 +550,7 @@ async function main() {
     }
 
     throw new Error(
-      "Usage: folio-cli <token issue|token revoke|token list|migrate-docstore|migrate-memory|migrate-legacy-sqlite|rebuild-index|case list|case show|case export> [flags]",
+      "Usage: folio-cli <token issue|token revoke|token list|asset put|asset get|gc-blobs|migrate-docstore|migrate-memory|migrate-legacy-sqlite|rebuild-index|case list|case show|case export> [flags]",
     );
   } finally {
     await vellum.close();

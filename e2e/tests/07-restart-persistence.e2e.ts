@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -7,6 +8,8 @@ import { FolioTestClient } from "./helpers/mcp-client.js";
 interface RestartState {
   caseId: string;
   searchToken: string;
+  binarySha1: string;
+  binarySha2: string;
 }
 
 describe("07. Real Container Restart Persistence & Ledger Continuation (Docker E2E)", () => {
@@ -74,7 +77,33 @@ describe("07. Real Container Restart Persistence & Ledger Continuation (Docker E
       });
       expect([h1.entry, h2.entry]).toEqual([1, 2]);
 
-      const state: RestartState = { caseId: c.id, searchToken };
+      const binV1 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03, 0x04]);
+      const binV2 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x09, 0x08, 0x07, 0x06, 0x05]);
+      const put1 = await fetch(`${env.baseUrl}/v1/cases/${c.id}/files/restart/asset.bin`, {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${env.tokenAWrite}`,
+          "content-type": "application/octet-stream",
+        },
+        body: binV1,
+      });
+      expect(put1.status).toBe(200);
+      const put2 = await fetch(`${env.baseUrl}/v1/cases/${c.id}/files/restart/asset.bin?expected_revision=1`, {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${env.tokenAWrite}`,
+          "content-type": "application/octet-stream",
+        },
+        body: binV2,
+      });
+      expect(put2.status).toBe(200);
+
+      const state: RestartState = {
+        caseId: c.id,
+        searchToken,
+        binarySha1: createHash("sha256").update(binV1).digest("hex"),
+        binarySha2: createHash("sha256").update(binV2).digest("hex"),
+      };
       writeFileSync(statePath, JSON.stringify(state, null, 2), "utf8");
     });
   } else {
@@ -108,6 +137,23 @@ describe("07. Real Container Restart Persistence & Ledger Continuation (Docker E
       });
       expect(snap1.revision).toBe(1);
       expect(snap1.body).toContain("v1-before-restart");
+
+      // 2b) Nested S3 binary latest (rev 2) & historical snapshot (rev 1) survive container restart
+      const getBinLatest = await fetch(`${env.baseUrl}/v1/cases/${state.caseId}/files/restart/asset.bin`, {
+        headers: { authorization: `Bearer ${env.tokenAWrite}` },
+      });
+      expect(getBinLatest.status).toBe(200);
+      expect(getBinLatest.headers.get("x-folio-revision")).toBe("2");
+      const latestBytes = Buffer.from(await getBinLatest.arrayBuffer());
+      expect(createHash("sha256").update(latestBytes).digest("hex")).toBe(state.binarySha2);
+
+      const getBinSnap1 = await fetch(`${env.baseUrl}/v1/cases/${state.caseId}/files/restart/asset.bin?at_revision=1`, {
+        headers: { authorization: `Bearer ${env.tokenAWrite}` },
+      });
+      expect(getBinSnap1.status).toBe(200);
+      expect(getBinSnap1.headers.get("x-folio-revision")).toBe("1");
+      const snap1Bytes = Buffer.from(await getBinSnap1.arrayBuffer());
+      expect(createHash("sha256").update(snap1Bytes).digest("hex")).toBe(state.binarySha1);
 
       // 3) Chinese full-text search still finds data across restart
       const hits = await client.callOk<{ hits: Array<{ filename: string }> }>("folio_search", {

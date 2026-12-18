@@ -7,6 +7,7 @@ export const APPEND_ONLY_FILES = new Set<string>([GOLDEN_ORDER_FILENAME, HISTORY
 
 export const INDEX_WARN_BYTES = 8192;
 export const DEFAULT_MAX_FILE_BYTES = Number(process.env.FOLIO_MAX_FILE_BYTES ?? 1024 * 1024);
+export const DEFAULT_MAX_BINARY_BYTES = Number(process.env.FOLIO_MAX_BINARY_BYTES ?? 100 * 1024 * 1024);
 export const DEFAULT_READ_MAX_LINES = 400;
 export const DEFAULT_READ_MAX_BYTES = 32 * 1024;
 
@@ -69,19 +70,54 @@ export function validateFilename(filename: unknown): string {
   if (typeof filename !== "string") {
     throw new FolioError("INVALID_INPUT", "filename must be a string");
   }
-  if (filename.length === 0 || filename.length > 255) {
-    throw new FolioError("INVALID_INPUT", "filename length must be between 1 and 255 characters");
+  if (filename.length === 0 || filename.length > 512) {
+    throw new FolioError("INVALID_INPUT", "filename length must be between 1 and 512 characters");
   }
-  if (filename === "." || filename === "..") {
-    throw new FolioError("INVALID_INPUT", "filename must not be '.' or '..'");
+  if (filename.startsWith("/") || filename.endsWith("/")) {
+    throw new FolioError("INVALID_INPUT", "filename must not start or end with '/'");
   }
-  if (filename.includes("/") || filename.includes("\\")) {
-    throw new FolioError("INVALID_INPUT", "filename must be a flat single-level name without '/' or '\\'");
+  if (filename.includes("\\") || /[\x00-\x1f\x7f]/.test(filename)) {
+    throw new FolioError("INVALID_INPUT", "filename must not contain '\\' or control characters");
   }
-  if (/[\x00-\x1f\x7f]/.test(filename)) {
-    throw new FolioError("INVALID_INPUT", "filename must not contain control characters");
+  const segments = filename.split("/");
+  for (const seg of segments) {
+    if (seg.length === 0 || seg.length > 255) {
+      throw new FolioError("INVALID_INPUT", "each filename path segment must be 1-255 characters (no empty '//' segments)");
+    }
+    if (seg === "." || seg === "..") {
+      throw new FolioError("INVALID_INPUT", "filename path segments must not be '.' or '..'");
+    }
   }
   return filename;
+}
+
+export function validateFilenamePrefix(prefix: unknown): string {
+  if (typeof prefix !== "string") {
+    throw new FolioError("INVALID_INPUT", "prefix must be a string");
+  }
+  if (prefix.length === 0 || prefix.length > 512) {
+    throw new FolioError("INVALID_INPUT", "prefix length must be between 1 and 512 characters");
+  }
+  if (prefix.startsWith("/")) {
+    throw new FolioError("INVALID_INPUT", "prefix must not start with '/'");
+  }
+  if (prefix.includes("\\") || /[\x00-\x1f\x7f]/.test(prefix)) {
+    throw new FolioError("INVALID_INPUT", "prefix must not contain '\\' or control characters");
+  }
+  const trimmed = prefix.endsWith("/") ? prefix.slice(0, -1) : prefix;
+  if (trimmed.length === 0) {
+    throw new FolioError("INVALID_INPUT", "prefix must not be '/'");
+  }
+  const segments = trimmed.split("/");
+  for (const seg of segments) {
+    if (seg.length === 0 || seg.length > 255) {
+      throw new FolioError("INVALID_INPUT", "prefix must not contain empty '//' segments or segments > 255 characters");
+    }
+    if (seg === "." || seg === "..") {
+      throw new FolioError("INVALID_INPUT", "prefix path segments must not be '.' or '..'");
+    }
+  }
+  return prefix;
 }
 
 export function normalizeTags(tags: unknown): string[] {

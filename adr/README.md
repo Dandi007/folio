@@ -14,7 +14,8 @@
 | [0001](./0001-two-first-class-citizens.md) | 每个 Case 仅设 `Index` 与 `Golden Order` 两个一等公民 | Superseded by 0005 |
 | [0002](./0002-semantic-mcp-over-engine-primitives.md) | 底层引擎 5 原语与语义层 MCP 适配分离 | Superseded by 0006 |
 | [0003](./0003-runtime-agnostic-thin-skill-plugin.md) | 客户端保持 Runtime 无关，仅提供轻量 Skill Plugin | Accepted |
-| [0004](./0004-flat-case-and-llm-ergonomic-edits.md) | Case 平铺单层文件与顺应大模型直觉的读写编辑接口 | Accepted |
+| [0004](./0004-flat-case-and-llm-ergonomic-edits.md) | Case 平铺单层文件与顺应大模型直觉的读写编辑接口 | Amended by 0008 |
 | [0005](./0005-history-ledger-ckpt-and-drop-status-enum.md) | 纳入 `History` 过程账本、定义 `ckpt` Skill，并砍掉 `status` 四态枚举 | Amended by 0006 |
 | [0006](./0006-simplify-v1-contract.md) | 精简 v1 核心契约——统一 `index.md` 文件模型、去除冗余约束并解耦多租户扩展 | Accepted |
 | [0007](./0007-docker-blackbox-e2e-and-stateful-verification.md) | 以纯 Docker 黑盒端到端测试、状态机模型对照与分层防线作为核心验收体系 | Accepted |
+| [0008](./0008-virtual-paths-and-s3-binary-files.md) | S3 风格相对虚拟路径与 S3 兼容协议二进制文件支持 | Accepted |

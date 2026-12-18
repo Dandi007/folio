@@ -1,10 +1,17 @@
-import { openVellum, type Vellum, type VellumDriverConfig } from "@dandi007/vellum";
+import {
+  openVellum,
+  S3BlobStore,
+  type BlobStore,
+  type S3BlobStoreConfig,
+  type Vellum,
+  type VellumDriverConfig,
+} from "@dandi007/vellum";
 import {
   finishLegacySqliteUpgrade,
   inspectLegacySqlite,
   stageLegacySqliteTablesIfNeeded,
 } from "./migrate/legacy-sqlite.js";
-import { DEFAULT_MAX_FILE_BYTES, INDEX_FILENAME } from "./validation.js";
+import { DEFAULT_MAX_BINARY_BYTES, DEFAULT_MAX_FILE_BYTES, INDEX_FILENAME } from "./validation.js";
 
 export const CASE_NAMESPACE = "case";
 export const MEMORY_NAMESPACE = "memory";
@@ -28,11 +35,53 @@ export function resolveFolioStorageConfig(args: string[] = []): VellumDriverConf
   return { driver: "sqlite", path };
 }
 
+export function resolveFolioBlobConfig(args: string[] = []): S3BlobStoreConfig | undefined {
+  const endpoint = argVal(args, "--s3-endpoint") ?? process.env["FOLIO_S3_ENDPOINT"];
+  const bucket = argVal(args, "--s3-bucket") ?? process.env["FOLIO_S3_BUCKET"];
+  const accessKeyId =
+    argVal(args, "--s3-access-key") ?? process.env["FOLIO_S3_ACCESS_KEY"] ?? process.env["FOLIO_S3_ACCESS_KEY_ID"];
+  const secretAccessKey =
+    argVal(args, "--s3-secret-key") ?? process.env["FOLIO_S3_SECRET_KEY"] ?? process.env["FOLIO_S3_SECRET_ACCESS_KEY"];
+
+  if (!endpoint && !bucket && !accessKeyId && !secretAccessKey) {
+    return undefined;
+  }
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
+    throw new Error(
+      "Incomplete S3 configuration: FOLIO_S3_ENDPOINT, FOLIO_S3_BUCKET, FOLIO_S3_ACCESS_KEY, and FOLIO_S3_SECRET_KEY are all required when enabling S3 binary storage",
+    );
+  }
+  const region = argVal(args, "--s3-region") ?? process.env["FOLIO_S3_REGION"] ?? "us-east-1";
+  const prefix = argVal(args, "--s3-prefix") ?? process.env["FOLIO_S3_PREFIX"] ?? "";
+  const rawPathStyle = (argVal(args, "--s3-force-path-style") ?? process.env["FOLIO_S3_FORCE_PATH_STYLE"] ?? "true")
+    .trim()
+    .toLowerCase();
+  const forcePathStyle = rawPathStyle !== "false" && rawPathStyle !== "0";
+
+  return {
+    driver: "s3",
+    endpoint,
+    region,
+    bucket,
+    accessKeyId,
+    secretAccessKey,
+    ...(prefix ? { prefix } : {}),
+    forcePathStyle,
+  };
+}
+
 export async function openFolioVellum(
   storage: VellumDriverConfig,
-  opts?: { maxBodyBytes?: number; skipAutoUpgrade?: boolean },
+  opts?: {
+    maxBodyBytes?: number;
+    maxBinaryBytes?: number;
+    skipAutoUpgrade?: boolean;
+    blobs?: S3BlobStoreConfig | BlobStore;
+    ensureBucket?: boolean;
+  },
 ): Promise<Vellum> {
   const runtimeMaxBodyBytes = opts?.maxBodyBytes ?? DEFAULT_MAX_FILE_BYTES;
+  const runtimeMaxBinaryBytes = opts?.maxBinaryBytes ?? DEFAULT_MAX_BINARY_BYTES;
 
   if (storage.driver === "sqlite" && !opts?.skipAutoUpgrade) {
     const preflight = inspectLegacySqlite(storage.path);
@@ -64,18 +113,34 @@ export async function openFolioVellum(
     }
   }
 
+  let blobStore: BlobStore | undefined;
+  if (opts?.blobs) {
+    if ("put" in opts.blobs && typeof opts.blobs.put === "function") {
+      blobStore = opts.blobs;
+    } else {
+      const s3 = new S3BlobStore(opts.blobs as S3BlobStoreConfig);
+      if (opts.ensureBucket ?? process.env["FOLIO_S3_AUTO_CREATE_BUCKET"] === "1") {
+        await s3.ensureBucket();
+      }
+      blobStore = s3;
+    }
+  }
+
   return openVellum({
     storage,
+    ...(blobStore ? { blobs: blobStore } : {}),
     namespaces: {
       [CASE_NAMESPACE]: {
         uniqueTitle: false,
         defaultFilename: INDEX_FILENAME,
         maxBodyBytes: runtimeMaxBodyBytes,
+        maxBinaryBytes: runtimeMaxBinaryBytes,
       },
       [MEMORY_NAMESPACE]: {
         uniqueTitle: false,
         defaultFilename: INDEX_FILENAME,
         maxBodyBytes: runtimeMaxBodyBytes,
+        maxBinaryBytes: runtimeMaxBinaryBytes,
       },
     },
   });

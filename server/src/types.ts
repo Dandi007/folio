@@ -7,7 +7,12 @@ export type FolioErrorCode =
   | "EDIT_NOT_FOUND"
   | "EDIT_AMBIGUOUS"
   | "INVALID_INPUT"
-  | "FORBIDDEN";
+  | "FORBIDDEN"
+  | "BINARY_FILE"
+  | "CONTENT_KIND_MISMATCH"
+  | "STORAGE_UNAVAILABLE";
+
+export type ContentKind = "text" | "binary";
 
 export interface FolioWarning {
   code: string;
@@ -73,6 +78,9 @@ export interface FileRecord {
   tenant: string;
   case_id: string;
   filename: string;
+  content_kind?: ContentKind;
+  mime_type?: string;
+  sha256?: string | null;
   body: string;
   revision: number;
   lines: number;
@@ -89,6 +97,9 @@ export interface FileSnapshotRecord {
   tenant: string;
   case_id: string;
   filename: string;
+  content_kind?: ContentKind;
+  mime_type?: string;
+  sha256?: string | null;
   revision: number;
   body: string;
   lines: number;

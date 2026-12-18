@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { VellumError, type EntryRecord, type Vellum } from "@dandi007/vellum";
 import { CASE_NAMESPACE, MEMORY_NAMESPACE } from "./storage.js";
 import {
@@ -31,6 +31,7 @@ import {
   validateDescription,
   validateFileBody,
   validateFilename,
+  validateFilenamePrefix,
   validateNonEmptyText,
   validateSingleLine,
   validateTitle,
@@ -56,12 +57,24 @@ function toFolioError(err: unknown): never {
       err.code === "EDIT_NOT_FOUND" ||
       err.code === "EDIT_AMBIGUOUS" ||
       err.code === "INVALID_INPUT" ||
-      err.code === "FORBIDDEN"
+      err.code === "FORBIDDEN" ||
+      err.code === "BINARY_FILE" ||
+      err.code === "CONTENT_KIND_MISMATCH" ||
+      err.code === "STORAGE_UNAVAILABLE"
         ? err.code
         : "INVALID_INPUT";
     throw new FolioError(mappedCode, err.message, err.details);
   }
   throw err;
+}
+
+function encodeDownloadPath(caseId: string, filename: string, atRevision?: number): string {
+  const encodedPath = filename
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+  const base = `/v1/cases/${encodeURIComponent(caseId)}/files/${encodedPath}`;
+  return atRevision !== undefined ? `${base}?at_revision=${atRevision}` : base;
 }
 
 function toCaseDto(entry: EntryRecord) {
@@ -149,6 +162,7 @@ export class FolioService {
     actor: ActorContext,
     params: {
       case_id?: string;
+      prefix?: string;
       kind?: CaseKindFilter;
       pinned?: boolean;
       updated_since?: string;
@@ -162,13 +176,21 @@ export class FolioService {
       if (typeof params.case_id !== "string" || params.case_id.length === 0) {
         throw new FolioError("INVALID_INPUT", "case_id must be a non-empty string");
       }
+      const prefix = params.prefix === undefined ? undefined : validateFilenamePrefix(params.prefix);
       const resolved = await this.resolveCase(actor, params.case_id);
       if (!resolved) {
         throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
       }
       try {
-        const files = (await this.vellum.entries(resolved.kind).listFiles(actor, resolved.entry.id)).map((f) => ({
+        const files = (
+          await this.vellum
+            .entries(resolved.kind)
+            .listFiles(actor, resolved.entry.id, prefix !== undefined ? { prefix } : undefined)
+        ).map((f) => ({
           filename: f.filename,
+          content_kind: f.contentKind,
+          mime_type: f.mimeType,
+          sha256: f.sha256,
           revision: f.revision,
           lines: f.lines,
           bytes: f.bytes,
@@ -183,6 +205,10 @@ export class FolioService {
       } catch (err) {
         toFolioError(err);
       }
+    }
+
+    if (params.prefix !== undefined) {
+      throw new FolioError("INVALID_INPUT", "prefix filter requires case_id");
     }
 
     const kind = validateCaseKindFilter(params.kind, "case");
@@ -278,7 +304,7 @@ export class FolioService {
       });
 
       const hits: SearchHit[] = res.items
-        .filter((h) => h.lines > 0)
+        .filter((h) => h.lines > 0 || h.line === 0)
         .slice(0, limit)
         .map((h) => ({
           case_id: h.entryId,
@@ -381,6 +407,8 @@ export class FolioService {
       return {
         case_id: resolved.entry.id,
         filename: file.filename,
+        content_kind: "text" as const,
+        mime_type: file.mimeType,
         revision: file.revision,
         lines: file.totalLines,
         bytes: file.bytes,
@@ -391,6 +419,228 @@ export class FolioService {
         ...sliced,
       };
     } catch (err) {
+      if (err instanceof VellumError && err.code === "BINARY_FILE") {
+        let meta:
+          | {
+              mimeType: string;
+              sha256: string | null;
+              revision: number;
+              bytes: number;
+              createdAt: string;
+              updatedAt: string;
+              createdBy: string;
+              updatedBy: string;
+            }
+          | undefined;
+        if (params.at_revision !== undefined) {
+          const snaps = await this.vellum.entries(resolved.kind).listSnapshots(actor, resolved.entry.id, filename);
+          const hit = snaps.find((s) => s.revision === params.at_revision);
+          if (hit) meta = hit;
+        } else {
+          const live = await this.vellum.entries(resolved.kind).getFileMeta(actor, resolved.entry.id, filename);
+          if (live) meta = live;
+        }
+        const revision =
+          meta?.revision ?? (typeof err.details?.["revision"] === "number" ? err.details["revision"] : params.at_revision ?? 1);
+        const bytes = meta?.bytes ?? (typeof err.details?.["bytes"] === "number" ? err.details["bytes"] : 0);
+        const mimeType =
+          meta?.mimeType ??
+          (typeof err.details?.["mimeType"] === "string" ? err.details["mimeType"] : "application/octet-stream");
+        const sha256 =
+          meta?.sha256 ?? (typeof err.details?.["sha256"] === "string" ? err.details["sha256"] : null);
+        return {
+          case_id: resolved.entry.id,
+          filename,
+          content_kind: "binary" as const,
+          mime_type: mimeType,
+          sha256,
+          revision,
+          lines: 0,
+          bytes,
+          ...(meta
+            ? {
+                created_at: meta.createdAt,
+                updated_at: meta.updatedAt,
+                created_by: meta.createdBy,
+                updated_by: meta.updatedBy,
+              }
+            : {}),
+          download_path: encodeDownloadPath(resolved.entry.id, filename, params.at_revision),
+          message:
+            "Binary file cannot be returned as UTF-8 text; download raw bytes via HTTP GET at download_path or `folio-cli asset get`.",
+        };
+      }
+      toFolioError(err);
+    }
+  }
+
+  async writeBinaryDoc(
+    actor: ActorContext,
+    params: {
+      case_id: string;
+      filename: string;
+      data: Uint8Array | AsyncIterable<Uint8Array>;
+      mime_type?: string;
+      expected_revision?: number;
+    },
+  ) {
+    assertWriteScope(actor);
+    const filename = validateFilename(params.filename);
+    if (APPEND_ONLY_FILES.has(filename)) {
+      throw new FolioError("APPEND_ONLY", `'${filename}' is append-only and cannot be written as binary`);
+    }
+    if (filename === "index.md") {
+      throw new FolioError("PROTECTED_FILE", "index.md is a text-only first-class citizen and cannot be written as binary");
+    }
+
+    const resolved = await this.resolveCase(actor, params.case_id);
+    if (!resolved) {
+      throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
+    }
+    if (resolved.kind === "memory" && filename !== INDEX_FILENAME) {
+      throw new FolioError(
+        "INVALID_INPUT",
+        `Memory card '${resolved.entry.id}' is a single-file record and only allows '${INDEX_FILENAME}'`,
+      );
+    }
+
+    if (params.expected_revision !== undefined) {
+      if (!Number.isInteger(params.expected_revision)) {
+        throw new FolioError("INVALID_INPUT", "expected_revision must be an integer");
+      }
+      if (params.expected_revision < 1) {
+        const cur = await this.vellum.entries(resolved.kind).getFileMeta(actor, resolved.entry.id, filename);
+        if (cur) {
+          throw new FolioError(
+            "REVISION_CONFLICT",
+            `File '${filename}' revision mismatch: expected ${params.expected_revision}, current is ${cur.revision}`,
+            { current_revision: cur.revision },
+          );
+        }
+        throw new FolioError(
+          "NOT_FOUND",
+          `File '${resolved.entry.id}/${filename}' does not exist to update at revision ${params.expected_revision}`,
+        );
+      }
+    }
+
+    try {
+      const receipt = await this.vellum.entries(resolved.kind).writeBinaryFile(actor, resolved.entry.id, filename, {
+        data: params.data,
+        ...(params.mime_type !== undefined ? { mimeType: params.mime_type } : {}),
+        ...(params.expected_revision !== undefined ? { expectedRevision: params.expected_revision } : {}),
+      });
+      return {
+        case_id: resolved.entry.id,
+        filename,
+        content_kind: "binary" as const,
+        mime_type: receipt.mimeType,
+        bytes: receipt.bytes,
+        sha256: receipt.sha256,
+        revision: receipt.revision,
+        updated_at: receipt.updatedAt,
+        updated_by: receipt.updatedBy,
+      };
+    } catch (err) {
+      toFolioError(err);
+    }
+  }
+
+  async readRawFile(
+    actor: ActorContext,
+    params: {
+      case_id: string;
+      filename: string;
+      at_revision?: number;
+    },
+  ): Promise<
+    | {
+        case_id: string;
+        filename: string;
+        content_kind: "binary";
+        mime_type: string;
+        sha256: string;
+        revision: number;
+        bytes: number;
+        created_at: string;
+        updated_at: string;
+        created_by: string;
+        updated_by: string;
+        stream: ReadableStream<Uint8Array>;
+      }
+    | {
+        case_id: string;
+        filename: string;
+        content_kind: "text";
+        mime_type: string;
+        sha256: string;
+        revision: number;
+        bytes: number;
+        created_at: string;
+        updated_at: string;
+        created_by: string;
+        updated_by: string;
+        bodyBuffer: Buffer;
+      }
+  > {
+    if (typeof params.case_id !== "string" || params.case_id.length === 0) {
+      throw new FolioError("INVALID_INPUT", "case_id is required");
+    }
+    const filename = validateFilename(params.filename);
+    if (params.at_revision !== undefined && (!Number.isInteger(params.at_revision) || params.at_revision < 1)) {
+      throw new FolioError("INVALID_INPUT", "at_revision must be an integer >= 1");
+    }
+    const resolved = await this.resolveCase(actor, params.case_id);
+    if (!resolved) {
+      throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
+    }
+
+    try {
+      const bin = await this.vellum.entries(resolved.kind).readBinaryFile(actor, resolved.entry.id, filename, {
+        ...(params.at_revision !== undefined ? { atRevision: params.at_revision } : {}),
+      });
+      return {
+        case_id: resolved.entry.id,
+        filename: bin.filename,
+        content_kind: "binary",
+        mime_type: bin.mimeType,
+        sha256: bin.sha256,
+        revision: bin.revision,
+        bytes: bin.bytes,
+        created_at: bin.createdAt,
+        updated_at: bin.updatedAt,
+        created_by: bin.createdBy,
+        updated_by: bin.updatedBy,
+        stream: bin.stream,
+      };
+    } catch (err) {
+      if (err instanceof VellumError && err.code === "CONTENT_KIND_MISMATCH") {
+        try {
+          const text = await this.vellum.entries(resolved.kind).readFile(actor, resolved.entry.id, filename, {
+            ...(params.at_revision !== undefined ? { atRevision: params.at_revision } : {}),
+            maxLines: Number.MAX_SAFE_INTEGER,
+            maxBytes: Number.MAX_SAFE_INTEGER,
+          });
+          const bodyBuffer = Buffer.from(text.body, "utf8");
+          const sha256 = createHash("sha256").update(bodyBuffer).digest("hex");
+          return {
+            case_id: resolved.entry.id,
+            filename: text.filename,
+            content_kind: "text",
+            mime_type: text.mimeType,
+            sha256,
+            revision: text.revision,
+            bytes: bodyBuffer.byteLength,
+            created_at: text.createdAt,
+            updated_at: text.updatedAt,
+            created_by: text.createdBy,
+            updated_by: text.updatedBy,
+            bodyBuffer,
+          };
+        } catch (textErr) {
+          toFolioError(textErr);
+        }
+      }
       toFolioError(err);
     }
   }
@@ -546,22 +796,18 @@ export class FolioService {
         throw new FolioError("INVALID_INPUT", "expected_revision must be an integer");
       }
       if (params.expected_revision < 1) {
-        try {
-          const cur = await this.vellum
-            .entries(resolved.kind)
-            .readFile(actor, resolved.entry.id, filename, { maxLines: 1, maxBytes: 1 });
+        const cur = await this.vellum.entries(resolved.kind).getFileMeta(actor, resolved.entry.id, filename);
+        if (cur) {
           throw new FolioError(
             "REVISION_CONFLICT",
             `File '${filename}' revision mismatch: expected ${params.expected_revision}, current is ${cur.revision}`,
             { current_revision: cur.revision },
           );
-        } catch (err) {
-          if (err instanceof FolioError) throw err;
-          throw new FolioError(
-            "NOT_FOUND",
-            `File '${resolved.entry.id}/${filename}' does not exist to update at revision ${params.expected_revision}`,
-          );
         }
+        throw new FolioError(
+          "NOT_FOUND",
+          `File '${resolved.entry.id}/${filename}' does not exist to update at revision ${params.expected_revision}`,
+        );
       }
     }
 
