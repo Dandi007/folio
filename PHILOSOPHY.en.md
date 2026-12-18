@@ -37,9 +37,9 @@ There is a crisp boundary here:
 Why **Folio** for the system and **Case** for each unit inside it?
 
 - **Folio** evokes a hardcover folder—restrained, orderly, built to hold the complete archive of one effort.
-- **Case** is the aggregation unit for one effort inside Folio—consisting of minimal case metadata (`title / archived / tags / updated_at`) plus a **flat, single-level folder** (no nested subdirectories). `case_id + filename` is the unique coordinate; a Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, inventories, drafts—organized however fits the work).
+- **Case** is the aggregation unit for one effort inside Folio—consisting of minimal case metadata (`title / archived / tags / updated_at`) plus a **collection of files addressed by S3-style relative virtual paths** (no directory entities, with literal `prefix` filtering and optional S3-backed binary assets). `case_id + filename` is the unique coordinate; a Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, inventories, drafts—organized however fits the work).
 
-Inside a Case, there are **three and only three First-Class Citizens** protected by server-side guardrails (all of them flat files):
+Inside a Case, there are **three and only three root First-Class Citizens** protected by server-side guardrails:
 
 1. **`index.md` (one-page cover)**: the first page you see when opening a Case. Always written as a lean **final-state** overview and directory—goal, current status, next steps, open questions, and file manifest; cannot be deleted, emits a soft warning above `8 KiB`, and shares the exact same `Read / Write / Edit` semantics as free docs.
 2. **`golden-order.md` (the human-intent ledger—named after the Golden Order in *Elden Ring*)**: strictly **append-only**. Records distilled, aligned human intent, constraints, trade-offs, and corrections with original quotes and provenance; never mutated or deleted in place.

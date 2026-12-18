@@ -125,6 +125,7 @@ export function inspectLegacySqlite(sqlitePath: string): LegacySqliteInspection 
   }
   const db = new DatabaseSync(sqlitePath, { readOnly: true });
   try {
+    db.exec("PRAGMA busy_timeout = 5000;");
     const hasStaged = hasTable(db, `${LEGACY_PREFIX}cases`);
     const hasLegacy = hasTable(db, "cases");
     if (!hasStaged && !hasLegacy) {

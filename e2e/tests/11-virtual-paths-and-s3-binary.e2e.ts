@@ -246,6 +246,14 @@ describe("11. S3-Style Virtual Relative Paths & S3-Backed Binary Files", () => {
     });
     expect(conflictHeaderPut.status).toBe(400);
 
+    // Weak If-Match validator W/"1" MUST be rejected with 400
+    const weakIfMatchPut = await fetch(encodeFileUrl(env.baseUrl, c.id, binPath), {
+      method: "PUT",
+      headers: { authorization: `Bearer ${env.tokenAWrite}`, "if-match": "W/\"1\"" },
+      body: pngV1,
+    });
+    expect(weakIfMatchPut.status).toBe(400);
+
     const pngV2 = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00]), randomBytes(12288)]);
     const sha2 = sha256(pngV2);
     const put2 = await fetch(encodeFileUrl(env.baseUrl, c.id, binPath), {
@@ -366,13 +374,28 @@ describe("11. S3-Style Virtual Relative Paths & S3-Backed Binary Files", () => {
       expect(badStatus, `expected 400 for ${rawBad}`).toBe(400);
     }
 
-    // Oversized binary (>1 MiB configured in E2E) rejected with 413
+    // Oversized binary (>1 MiB configured in E2E) rejected with 413 for BOTH fixed Content-Length AND chunked transfer
     const tooBig = await fetch(encodeFileUrl(env.baseUrl, c.id, "phase4/huge.bin"), {
       method: "PUT",
       headers: { authorization: `Bearer ${env.tokenAWrite}` },
       body: Buffer.alloc(1024 * 1024 + 16),
     });
     expect(tooBig.status).toBe(413);
+
+    const chunkedTooBigStream = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        ctrl.enqueue(Buffer.alloc(512 * 1024));
+        ctrl.enqueue(Buffer.alloc(512 * 1024 + 32));
+        ctrl.close();
+      },
+    });
+    const chunkedTooBig = await fetch(encodeFileUrl(env.baseUrl, c.id, "phase4/huge-chunked.bin"), {
+      method: "PUT",
+      headers: { authorization: `Bearer ${env.tokenAWrite}`, "content-type": "application/octet-stream" },
+      body: chunkedTooBigStream,
+      duplex: "half",
+    } as RequestInit & { duplex: "half" });
+    expect(chunkedTooBig.status).toBe(413);
 
     // 9. DELETE binary file -> hidden from live GET, BOTH rev 1 & rev 2 remain readable via at_revision!
     const delRes = await fetch(encodeFileUrl(env.baseUrl, c.id, binPath, "?expected_revision=2"), {

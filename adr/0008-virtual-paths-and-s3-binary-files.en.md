@@ -26,7 +26,7 @@ At the same time, we want to preserve ADR-0004's core strengths: **no directory-
      - `GET /v1/cases/:case_id/files/<path>[?at_revision=N]` (streams bytes with `ETag`, `X-Folio-Revision`, `X-Folio-Sha256`; also serves raw UTF-8 bytes for text files);
      - `DELETE /v1/cases/:case_id/files/<path>?expected_revision=N`.
    - Keep the 10-tool MCP surface unchanged: `folio_list` exposes `content_kind / mime_type / sha256`; `folio_read` returns structured metadata and `download_path` for binary files; `folio_search` matches binary files by filename/title; `folio_write_doc` / `folio_edit_doc` refuse cross-kind text-over-binary mutation.
-   - Provide `folio-cli asset put/get` (streaming HTTP client with SHA-256 verification) and `folio-cli gc-blobs` (offline orphan blob reclamation).
+   - Provide `folio-cli asset put/get` (streaming HTTP client with SHA-256 verification) and `folio-cli gc-blobs --offline` (restricts deletion strictly to `<tenant>/sha256/<h[0:2]>/<h[2:4]>/<h>` managed keys with valid timestamps and re-checks live DB references before each delete).
    - When S3 is unconfigured or unavailable, only binary operations return `STORAGE_UNAVAILABLE` (HTTP `503`); all text operations continue unaffected.
 
 ## Consequences

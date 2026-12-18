@@ -5,6 +5,7 @@ import {
   constants,
   createReadStream,
   createWriteStream,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -16,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, extname, join, parse, resolve, sep } from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { S3BlobStore } from "@dandi007/vellum";
 import { TokenAuth } from "./auth.js";
 import { migrateDocstoreExport, migrateDocstoreNdjsonFile, type DocstoreExportPayload } from "./migrate/docstore.js";
@@ -30,6 +31,15 @@ import { FolioService } from "./service.js";
 import { openFolioVellum, resolveFolioBlobConfig, resolveFolioStorageConfig } from "./storage.js";
 import type { CaseKindFilter, TokenScope } from "./types.js";
 import { validateFilename } from "./validation.js";
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const MANAGED_BLOB_KEY_RE = /^[a-z0-9][a-z0-9-]{0,63}\/sha256\/([0-9a-f]{2})\/([0-9a-f]{2})\/([0-9a-f]{64})$/;
+
+function isManagedBlobKey(key: string): boolean {
+  const m = MANAGED_BLOB_KEY_RE.exec(key);
+  if (!m) return false;
+  return m[1] === m[3].slice(0, 2) && m[2] === m[3].slice(2, 4);
+}
 
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -104,7 +114,16 @@ async function runAssetCommand(sub: string | undefined, positionals: string[], f
       encodeCaseFileUrl(baseUrl, caseId, remotePath) +
       (expectedRev !== undefined ? `?expected_revision=${encodeURIComponent(expectedRev)}` : "");
 
-    const bodyStream = Readable.toWeb(createReadStream(localFile)) as unknown as BodyInit;
+    const uploadHash = createHash("sha256");
+    let streamedBytes = 0;
+    const hashTap = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        uploadHash.update(chunk);
+        streamedBytes += chunk.byteLength;
+        cb(null, chunk);
+      },
+    });
+    const bodyStream = Readable.toWeb(createReadStream(localFile).pipe(hashTap)) as unknown as BodyInit;
     const res = await fetch(targetUrl, {
       method: "PUT",
       headers: {
@@ -120,6 +139,17 @@ async function runAssetCommand(sub: string | undefined, positionals: string[], f
       throw new Error(`HTTP ${res.status}: ${text}`);
     }
     const parsed = JSON.parse(text) as Record<string, unknown>;
+    const localSha = uploadHash.digest("hex");
+    if (typeof parsed["sha256"] !== "string" || parsed["sha256"] !== localSha) {
+      throw new Error(
+        `Upload integrity check failed for ${caseId}/${remotePath}: local sha256=${localSha}, server returned ${String(parsed["sha256"])}`,
+      );
+    }
+    if (typeof parsed["bytes"] !== "number" || parsed["bytes"] !== streamedBytes) {
+      throw new Error(
+        `Upload byte-length mismatch for ${caseId}/${remotePath}: sent ${streamedBytes}, server returned ${String(parsed["bytes"])}`,
+      );
+    }
     console.log(
       asJson
         ? JSON.stringify(parsed)
@@ -146,6 +176,9 @@ async function runAssetCommand(sub: string | undefined, positionals: string[], f
       throw new Error(`HTTP ${res.status}: ${errText}`);
     }
     const expectedSha = res.headers.get("x-folio-sha256");
+    if (!expectedSha || !SHA256_HEX_RE.test(expectedSha)) {
+      throw new Error(`Server response for ${caseId}/${remotePath} is missing a valid X-Folio-Sha256 header`);
+    }
     const revisionHeader = res.headers.get("x-folio-revision");
     const absOut = resolve(outFile);
     mkdirSync(dirname(absOut), { recursive: true });
@@ -170,7 +203,7 @@ async function runAssetCommand(sub: string | undefined, positionals: string[], f
         ws.end((err?: Error | null) => (err ? rej(err) : r()));
       });
       const actualSha = hash.digest("hex");
-      if (expectedSha && actualSha !== expectedSha) {
+      if (actualSha !== expectedSha) {
         throw new Error(`SHA-256 verification failed for ${caseId}/${remotePath}: expected ${expectedSha}, got ${actualSha}`);
       }
       renameSync(tmpOut, absOut);
@@ -399,6 +432,12 @@ async function main() {
       if (!s3Store) {
         throw new Error("gc-blobs requires S3 configuration (FOLIO_S3_ENDPOINT, FOLIO_S3_BUCKET, FOLIO_S3_ACCESS_KEY, FOLIO_S3_SECRET_KEY)");
       }
+      const offlineConfirmed = Boolean(flags["offline"]);
+      if (!dryRunFlag && !offlineConfirmed) {
+        throw new Error(
+          "gc-blobs requires --offline (quiesced writers) when deleting objects, or pass --dry-run to inspect candidates safely",
+        );
+      }
       const hoursRaw = typeof flags["older-than-hours"] === "string" ? Number(flags["older-than-hours"]) : 24;
       if (!Number.isFinite(hoursRaw) || hoursRaw < 0) {
         throw new Error("--older-than-hours must be a non-negative number");
@@ -408,28 +447,52 @@ async function main() {
       let scanned = 0;
       let deleted = 0;
       let skippedRecent = 0;
+      let skippedUnmanaged = 0;
+      let skippedMissingTimestamp = 0;
+      let skippedLiveOnRecheck = 0;
       const candidates: string[] = [];
       for await (const obj of s3Store.listKeys()) {
         scanned += 1;
+        if (!isManagedBlobKey(obj.key)) {
+          skippedUnmanaged += 1;
+          continue;
+        }
         if (referenced.has(obj.key)) continue;
-        if (obj.lastModified && Date.parse(obj.lastModified) > cutoffMs) {
+        const mtimeMs = obj.lastModified ? Date.parse(obj.lastModified) : Number.NaN;
+        if (!Number.isFinite(mtimeMs)) {
+          skippedMissingTimestamp += 1;
+          continue;
+        }
+        if (mtimeMs > cutoffMs) {
           skippedRecent += 1;
           continue;
         }
         candidates.push(obj.key);
-        if (!dryRunFlag) {
-          await s3Store.delete(obj.key);
+      }
+      if (!dryRunFlag && candidates.length > 0) {
+        for (const key of candidates) {
+          // Re-verify live DB references immediately before each S3 DELETE to guard against late references
+          const latestReferenced = await vellum.listReferencedBlobKeys();
+          if (latestReferenced.has(key)) {
+            skippedLiveOnRecheck += 1;
+            continue;
+          }
+          await s3Store.delete(key);
           deleted += 1;
         }
       }
       const report = {
         ok: true,
         dry_run: dryRunFlag,
+        offline: offlineConfirmed,
         older_than_hours: hoursRaw,
         referenced_keys: referenced.size,
         scanned_objects: scanned,
         orphan_candidates: candidates.length,
+        skipped_unmanaged: skippedUnmanaged,
+        skipped_missing_timestamp: skippedMissingTimestamp,
         skipped_recent: skippedRecent,
+        skipped_live_on_recheck: skippedLiveOnRecheck,
         deleted_objects: deleted,
       };
       console.log(asJson ? JSON.stringify(report) : JSON.stringify(report, null, 2));
@@ -510,7 +573,9 @@ async function main() {
       }
 
       const openFlags = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
+      let fileIdx = 0;
       for (const m of metas) {
+        fileIdx += 1;
         const target = join(outDir, m.filename);
         const parentDir = dirname(target);
         if (!assertNoSymlinkInPath(parentDir)) {
@@ -519,17 +584,37 @@ async function main() {
         }
         if (m.contentKind === "binary") {
           const bin = await vellum.entries(foundNs).readBinaryFile(actor, caseId, m.filename);
-          const fd = openSync(target, openFlags, 0o600);
+          const tmpTarget = join(parentDir, `.folio-export-${process.pid}-${Date.now()}-${fileIdx}.tmp`);
+          const fd = openSync(tmpTarget, openFlags, 0o600);
           const reader = bin.stream.getReader();
+          let fdClosed = false;
           try {
             while (true) {
               const { done, value } = await reader.read();
               if (done) break;
               if (value) writeFileSync(fd, value);
             }
+            closeSync(fd);
+            fdClosed = true;
+            // Atomic publish that fails with EEXIST if target already exists (never overwrites)
+            linkSync(tmpTarget, target);
+            unlinkSync(tmpTarget);
+          } catch (err) {
+            if (!fdClosed) {
+              try {
+                closeSync(fd);
+              } catch {
+                // Ignore close failure
+              }
+            }
+            try {
+              unlinkSync(tmpTarget);
+            } catch {
+              // Ignore cleanup failure
+            }
+            throw err;
           } finally {
             reader.releaseLock();
-            closeSync(fd);
           }
         } else {
           const f = await vellum.entries(foundNs).readFile(actor, caseId, m.filename, {

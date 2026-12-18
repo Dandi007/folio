@@ -190,10 +190,14 @@ run_core_http() {
       > "${E2E_VITEST_JSON_OUT}" 2>/dev/null || true
   fi
   if [[ "${vitest_rc}" -eq 0 && -z "${E2E_ONLY_TESTS:-}" ]]; then
-    echo "[e2e] Phase A.2: Verifying folio-cli gc-blobs dry-run against RustFS..."
+    echo "[e2e] Phase A.2: Verifying folio-cli gc-blobs safety gates (--offline required, dry-run report)..."
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --older-than-hours 0 --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs allowed deletion without --offline!" >&2
+      return 1
+    fi
     local gc_json
     gc_json="$(dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --older-than-hours 0 --dry-run --json)"
-    if ! node -e 'const r = JSON.parse(process.argv[1]); if (!r.ok || !(r.referenced_keys > 0) || !(r.scanned_objects >= r.referenced_keys)) process.exit(1);' "${gc_json}"; then
+    if ! node -e 'const r = JSON.parse(process.argv[1]); if (!r.ok || !(r.referenced_keys > 0) || !(r.scanned_objects >= r.referenced_keys) || typeof r.skipped_unmanaged !== "number") process.exit(1);' "${gc_json}"; then
       echo "[e2e] gc-blobs dry-run check failed: ${gc_json}" >&2
       return 1
     fi

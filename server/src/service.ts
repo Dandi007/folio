@@ -595,50 +595,51 @@ export class FolioService {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
 
+    // Try text read FIRST so text files & 404 probes NEVER depend on S3 BlobStore availability
     try {
-      const bin = await this.vellum.entries(resolved.kind).readBinaryFile(actor, resolved.entry.id, filename, {
+      const text = await this.vellum.entries(resolved.kind).readFile(actor, resolved.entry.id, filename, {
         ...(params.at_revision !== undefined ? { atRevision: params.at_revision } : {}),
+        maxLines: Number.MAX_SAFE_INTEGER,
+        maxBytes: Number.MAX_SAFE_INTEGER,
       });
+      const bodyBuffer = Buffer.from(text.body, "utf8");
+      const sha256 = createHash("sha256").update(bodyBuffer).digest("hex");
       return {
         case_id: resolved.entry.id,
-        filename: bin.filename,
-        content_kind: "binary",
-        mime_type: bin.mimeType,
-        sha256: bin.sha256,
-        revision: bin.revision,
-        bytes: bin.bytes,
-        created_at: bin.createdAt,
-        updated_at: bin.updatedAt,
-        created_by: bin.createdBy,
-        updated_by: bin.updatedBy,
-        stream: bin.stream,
+        filename: text.filename,
+        content_kind: "text",
+        mime_type: text.mimeType,
+        sha256,
+        revision: text.revision,
+        bytes: bodyBuffer.byteLength,
+        created_at: text.createdAt,
+        updated_at: text.updatedAt,
+        created_by: text.createdBy,
+        updated_by: text.updatedBy,
+        bodyBuffer,
       };
     } catch (err) {
-      if (err instanceof VellumError && err.code === "CONTENT_KIND_MISMATCH") {
+      if (err instanceof VellumError && err.code === "BINARY_FILE") {
         try {
-          const text = await this.vellum.entries(resolved.kind).readFile(actor, resolved.entry.id, filename, {
+          const bin = await this.vellum.entries(resolved.kind).readBinaryFile(actor, resolved.entry.id, filename, {
             ...(params.at_revision !== undefined ? { atRevision: params.at_revision } : {}),
-            maxLines: Number.MAX_SAFE_INTEGER,
-            maxBytes: Number.MAX_SAFE_INTEGER,
           });
-          const bodyBuffer = Buffer.from(text.body, "utf8");
-          const sha256 = createHash("sha256").update(bodyBuffer).digest("hex");
           return {
             case_id: resolved.entry.id,
-            filename: text.filename,
-            content_kind: "text",
-            mime_type: text.mimeType,
-            sha256,
-            revision: text.revision,
-            bytes: bodyBuffer.byteLength,
-            created_at: text.createdAt,
-            updated_at: text.updatedAt,
-            created_by: text.createdBy,
-            updated_by: text.updatedBy,
-            bodyBuffer,
+            filename: bin.filename,
+            content_kind: "binary",
+            mime_type: bin.mimeType,
+            sha256: bin.sha256,
+            revision: bin.revision,
+            bytes: bin.bytes,
+            created_at: bin.createdAt,
+            updated_at: bin.updatedAt,
+            created_by: bin.createdBy,
+            updated_by: bin.updatedBy,
+            stream: bin.stream,
           };
-        } catch (textErr) {
-          toFolioError(textErr);
+        } catch (binErr) {
+          toFolioError(binErr);
         }
       }
       toFolioError(err);

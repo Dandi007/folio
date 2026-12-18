@@ -16,7 +16,7 @@ Read the full manifesto in **[PHILOSOPHY.en.md](./PHILOSOPHY.en.md)**.
 
 **Folio** is the system; each unit inside it is a **Case**—like a hardcover folder on your desk holding everything about one matter.
 
-Each **Case** consists of **minimal case metadata** (`title / archived / tags / updated_at`) plus a **flat, single-level folder** (no nested subdirectories). It can hold any number of files with free naming and formatting, while **three and only three First-Class Citizens** carry server-side guardrails:
+Each **Case** consists of **minimal case metadata** (`title / archived / tags / updated_at`) plus a **collection of files addressed by S3-style relative virtual paths** (no directory entities, with literal `prefix` filtering and optional S3-backed binary assets). It can hold any number of files with free naming and formatting, while **three and only three root First-Class Citizens** carry server-side guardrails:
 
 - **`index.md`** (the one-page cover): always holds the **final-state** overview and directory—goal, current status, next steps, open questions, and material index. Cannot be deleted, emits a soft warning above `8 KiB`, and uses the same uniform `Read / Write / Edit` tools as every other file.
 - **`golden-order.md`** (the human-intent ledger—named after the Golden Order in *Elden Ring*): strictly **append-only**. Records distilled, aligned human constraints, intent, and trade-offs with original quotes and provenance; never mutated in place—changes append a new entry with `supersedes`.

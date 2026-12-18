@@ -76,8 +76,10 @@ function parseIfMatchRevision(header: string | string[] | undefined): number | u
   if (header === undefined) return undefined;
   const raw = (Array.isArray(header) ? header[0] : header)?.trim();
   if (!raw) return undefined;
-  const cleaned = raw.startsWith("W/") ? raw.slice(2).trim() : raw;
-  const unquoted = cleaned.startsWith("\"") && cleaned.endsWith("\"") && cleaned.length >= 2 ? cleaned.slice(1, -1) : cleaned;
+  if (raw.startsWith("W/") || raw.startsWith("w/")) {
+    throw new FolioError("INVALID_INPUT", "Weak If-Match revision validators are not accepted; pass an integer revision");
+  }
+  const unquoted = raw.startsWith("\"") && raw.endsWith("\"") && raw.length >= 2 ? raw.slice(1, -1) : raw;
   if (!/^-?\d+$/.test(unquoted)) {
     throw new FolioError("INVALID_INPUT", "If-Match header must be an integer revision");
   }
@@ -110,9 +112,22 @@ async function readJsonBody(req: IncomingMessage): Promise<{ ok: true; value: un
   }
 }
 
-async function* reqToUint8Stream(req: IncomingMessage): AsyncIterable<Uint8Array> {
+class PayloadTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+async function* reqToUint8Stream(req: IncomingMessage, maxBytes: number): AsyncIterable<Uint8Array> {
+  let total = 0;
   for await (const chunk of req) {
-    yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.byteLength;
+    if (total > maxBytes) {
+      throw new PayloadTooLargeError(`Binary payload exceeds limit of ${maxBytes} bytes`);
+    }
+    yield buf;
   }
 }
 
@@ -228,7 +243,7 @@ export function createFolioHttpServer(opts: HttpServerOptions): HttpServer {
           const receipt = await opts.service.writeBinaryDoc(actor, {
             case_id: route.caseId,
             filename: route.filename,
-            data: reqToUint8Stream(req),
+            data: reqToUint8Stream(req, maxBinaryBytes),
             ...(contentTypeHeader !== undefined ? { mime_type: contentTypeHeader } : {}),
             ...(expectedRevision !== undefined ? { expected_revision: expectedRevision } : {}),
           });
@@ -238,61 +253,92 @@ export function createFolioHttpServer(opts: HttpServerOptions): HttpServer {
 
         if (req.method === "GET") {
           const atRevision = parseOptionalIntParam(url.searchParams.get("at_revision"), "at_revision");
-          const file = await opts.service.readRawFile(actor, {
-            case_id: route.caseId,
-            filename: route.filename,
-            ...(atRevision !== undefined ? { at_revision: atRevision } : {}),
-          });
-          const headers: Record<string, string> = {
-            "content-type": file.mime_type,
-            "content-length": String(file.bytes),
-            etag: `"${file.sha256}"`,
-            "x-folio-revision": String(file.revision),
-            "x-folio-content-kind": file.content_kind,
-            "x-folio-sha256": file.sha256,
-            "cache-control": "no-store",
-          };
-          if (file.content_kind === "text") {
-            res.writeHead(200, headers);
-            res.end(file.bodyBuffer);
-            return;
-          }
-
-          const reader = file.stream.getReader();
-          let aborted = false;
+          let aborted = res.destroyed || req.destroyed;
+          let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
           const onClose = () => {
             aborted = true;
-            void reader.cancel().catch(() => {});
+            if (activeReader) {
+              void activeReader.cancel().catch(() => {});
+            }
           };
           res.once("close", onClose);
+          req.once("aborted", onClose);
           try {
-            // Pull first chunk BEFORE writing HTTP 200 headers so immediate S3/integrity errors return 503 JSON
-            const first = await reader.read();
-            if (aborted) return;
-            res.writeHead(200, headers);
-            if (!first.done && first.value) {
-              const ok = await writeChunkWithBackpressure(res, first.value, () => aborted);
-              if (!ok) return;
-            }
-            while (!first.done && !aborted) {
-              const next = await reader.read();
-              if (next.done) break;
-              if (next.value) {
-                const ok = await writeChunkWithBackpressure(res, next.value, () => aborted);
-                if (!ok) return;
+            const file = await opts.service.readRawFile(actor, {
+              case_id: route.caseId,
+              filename: route.filename,
+              ...(atRevision !== undefined ? { at_revision: atRevision } : {}),
+            });
+            if (aborted) {
+              if (file.content_kind === "binary") {
+                void file.stream.cancel().catch(() => {});
               }
+              return;
             }
-            if (!aborted) {
-              res.end();
+            const headers: Record<string, string> = {
+              "content-type": file.mime_type,
+              "content-length": String(file.bytes),
+              etag: `"${file.sha256}"`,
+              "x-folio-revision": String(file.revision),
+              "x-folio-content-kind": file.content_kind,
+              "x-folio-sha256": file.sha256,
+              "cache-control": "no-store",
+            };
+            if (file.content_kind === "text") {
+              res.writeHead(200, headers);
+              res.end(file.bodyBuffer);
+              return;
             }
-          } catch (streamErr) {
-            if (!res.headersSent) {
-              throw streamErr;
+
+            const reader = file.stream.getReader();
+            activeReader = reader;
+            try {
+              // 1-chunk lookahead streaming: always hold back the last chunk until EOF verification
+              // (byte length + SHA-256) completes. Single-chunk corruption returns HTTP 503 JSON before
+              // headers are sent; multi-chunk corruption aborts short of Content-Length so clients fail.
+              let pending: Uint8Array | null = null;
+              let headersSent = false;
+              while (!aborted) {
+                const next = await reader.read();
+                if (aborted) return;
+                if (next.done) {
+                  if (!headersSent) {
+                    res.writeHead(200, headers);
+                    headersSent = true;
+                  }
+                  if (pending && pending.byteLength > 0) {
+                    const ok = await writeChunkWithBackpressure(res, pending, () => aborted);
+                    if (!ok) return;
+                  }
+                  if (!aborted) {
+                    res.end();
+                  }
+                  return;
+                }
+                const chunk = next.value;
+                if (!chunk || chunk.byteLength === 0) continue;
+                if (pending !== null) {
+                  if (!headersSent) {
+                    res.writeHead(200, headers);
+                    headersSent = true;
+                  }
+                  const ok = await writeChunkWithBackpressure(res, pending, () => aborted);
+                  if (!ok) return;
+                }
+                pending = chunk;
+              }
+            } catch (streamErr) {
+              if (!res.headersSent) {
+                throw streamErr;
+              }
+              res.destroy(streamErr instanceof Error ? streamErr : new Error(String(streamErr)));
+            } finally {
+              activeReader = null;
+              reader.releaseLock();
             }
-            res.destroy(streamErr instanceof Error ? streamErr : new Error(String(streamErr)));
           } finally {
             res.off("close", onClose);
-            reader.releaseLock();
+            req.off("aborted", onClose);
           }
           return;
         }
@@ -357,9 +403,19 @@ export function createFolioHttpServer(opts: HttpServerOptions): HttpServer {
       await transport.handleRequest(req, res, bodyRes.value);
     } catch (err) {
       const closeHeader = req.method === "PUT" && !req.readableEnded ? { connection: "close" } : undefined;
+      if (err instanceof PayloadTooLargeError) {
+        if (!res.headersSent) {
+          sendJson(res, 413, { code: "INVALID_INPUT", message: err.message }, closeHeader);
+        }
+        return;
+      }
       if (err instanceof FolioError) {
         if (!res.headersSent) {
-          sendJson(res, folioErrorToHttpStatus(err.code), err.toPayload(), closeHeader);
+          const isPayloadTooLarge =
+            req.method === "PUT" &&
+            err.code === "INVALID_INPUT" &&
+            /exceeds (?:limit|maximum size|.*maxBinaryBytes)/i.test(err.message);
+          sendJson(res, isPayloadTooLarge ? 413 : folioErrorToHttpStatus(err.code), err.toPayload(), closeHeader);
         }
         return;
       }

@@ -26,7 +26,7 @@
      - `GET /v1/cases/:case_id/files/<path>[?at_revision=N]`（流式回传字节 + `ETag` + `X-Folio-Revision` + `X-Folio-Sha256`，同时兼容纯文本原样下载）；
      - `DELETE /v1/cases/:case_id/files/<path>?expected_revision=N`。
    - MCP 工具面保持 10 个：`folio_list` 返回 `content_kind / mime_type / sha256`；`folio_read` 遇二进制返回结构化元信息与 `download_path`；`folio_search` 支持按文件名/标题检索二进制附件；`folio_write_doc` / `folio_edit_doc` 拒绝静默跨类型覆盖二进制文件。
-   - 提供 `folio-cli asset put/get`（流式 HTTP 客户端 + SHA-256 校验）与 `folio-cli gc-blobs`（离线安全回收未引用孤儿对象）。
+   - 提供 `folio-cli asset put/get`（流式 HTTP 客户端 + SHA-256 校验）与 `folio-cli gc-blobs --offline`（仅扫描符合 `<tenant>/sha256/<h[0:2]>/<h[2:4]>/<h>` 格式且带有效时间戳的孤儿对象，删除前二次核验 DB 引用，安全回收未引用对象）。
    - S3 未配置或故障时仅二进制操作返回 `STORAGE_UNAVAILABLE`（HTTP `503`），所有纯文本能力不受影响。
 
 ## Consequences

@@ -119,10 +119,41 @@ export async function openFolioVellum(
       blobStore = opts.blobs;
     } else {
       const s3 = new S3BlobStore(opts.blobs as S3BlobStoreConfig);
-      if (opts.ensureBucket ?? process.env["FOLIO_S3_AUTO_CREATE_BUCKET"] === "1") {
-        await s3.ensureBucket();
+      const autoCreate = opts.ensureBucket ?? process.env["FOLIO_S3_AUTO_CREATE_BUCKET"] === "1";
+      if (autoCreate) {
+        let bucketReady = false;
+        const ensureOnce = async (): Promise<void> => {
+          if (bucketReady) return;
+          await s3.ensureBucket();
+          bucketReady = true;
+        };
+        try {
+          await ensureOnce();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[folio-storage] S3 bucket initialization deferred (text operations remain available): ${msg}`);
+        }
+        blobStore = {
+          kind: s3.kind,
+          async put(input) {
+            await ensureOnce();
+            return s3.put(input);
+          },
+          async get(key) {
+            return s3.get(key);
+          },
+          async head(key) {
+            return s3.head(key);
+          },
+          async delete(key) {
+            return s3.delete(key);
+          },
+          listKeys: s3.listKeys ? (prefix?: string) => s3.listKeys(prefix) : undefined,
+          close: () => s3.close(),
+        };
+      } else {
+        blobStore = s3;
       }
-      blobStore = s3;
     }
   }
 
