@@ -5,6 +5,7 @@ import {
   constants,
   createReadStream,
   createWriteStream,
+  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -17,6 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, extname, join, parse, resolve, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Readable, Transform } from "node:stream";
 import { S3BlobStore } from "@dandi007/vellum";
 import { TokenAuth } from "./auth.js";
@@ -260,19 +262,80 @@ function parseFlags(argv: string[]): { positionals: string[]; flags: Record<stri
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg.startsWith("--")) {
-      const key = arg.slice(2);
-      const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--")) {
-        flags[key] = next;
-        i++;
+      const body = arg.slice(2);
+      const eq = body.indexOf("=");
+      if (eq !== -1) {
+        flags[body.slice(0, eq)] = body.slice(eq + 1);
       } else {
-        flags[key] = true;
+        const key = body;
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith("--")) {
+          flags[key] = next;
+          i++;
+        } else {
+          flags[key] = true;
+        }
       }
     } else {
       positionals.push(arg);
     }
   }
   return { positionals, flags };
+}
+
+function parseStrictBoolFlag(flags: Record<string, string | boolean>, name: string): boolean {
+  const v = flags[name];
+  if (v === undefined) return false;
+  if (typeof v === "boolean") return v;
+  const norm = v.trim().toLowerCase();
+  if (norm === "true" || norm === "1") return true;
+  if (norm === "false" || norm === "0") return false;
+  throw new Error(`Invalid boolean value '${v}' for --${name}; expected true/false (or omit value)`);
+}
+
+const GC_BLOBS_ALLOWED_FLAGS = new Set([
+  "offline",
+  "dry-run",
+  "allow-empty-db",
+  "older-than-hours",
+  "json",
+  "storage",
+  "db",
+  "pg-url",
+  "pg-schema",
+  "s3-endpoint",
+  "s3-bucket",
+  "s3-region",
+  "s3-access-key",
+  "s3-secret-key",
+  "s3-prefix",
+  "s3-force-path-style",
+]);
+
+function assertInitializedSqliteForGc(dbPath: string): void {
+  if (dbPath === ":memory:") {
+    throw new Error("Refusing to run gc-blobs against an in-memory SQLite database");
+  }
+  if (!existsSync(dbPath)) {
+    throw new Error(`Refusing to run gc-blobs: SQLite database does not exist at '${dbPath}'`);
+  }
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000;");
+    const rows = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('entries', 'files', 'snapshots')")
+      .all() as Array<{ name: string }>;
+    const found = new Set(rows.map((r) => r.name));
+    for (const req of ["entries", "files", "snapshots"]) {
+      if (!found.has(req)) {
+        throw new Error(
+          `Refusing to run gc-blobs: SQLite database '${dbPath}' is not an initialized Vellum/Folio database (missing table '${req}')`,
+        );
+      }
+    }
+  } finally {
+    db.close();
+  }
 }
 
 function reqFlag(flags: Record<string, string | boolean>, name: string): string {
@@ -326,8 +389,34 @@ async function main() {
 
   const storage = resolveFolioStorageConfig(argv);
   const blobCfg = resolveFolioBlobConfig(argv);
-  const dryRunFlag = Boolean(flags["dry-run"]);
+  const dryRunFlag = parseStrictBoolFlag(flags, "dry-run");
   const isMigrationCmd = cmd === "migrate-legacy-sqlite" || cmd === "migrate-docstore" || cmd === "migrate-memory";
+
+  if (cmd === "gc-blobs") {
+    if (positionals.length > 1) {
+      throw new Error(`Unexpected positional argument '${positionals[1]}' for gc-blobs`);
+    }
+    for (const k of Object.keys(flags)) {
+      if (!GC_BLOBS_ALLOWED_FLAGS.has(k)) {
+        throw new Error(`Unknown flag '--${k}' for gc-blobs`);
+      }
+    }
+    // Validate strict boolean flags & existing DB BEFORE openFolioVellum can auto-create an empty DB
+    const offlineConfirmed = parseStrictBoolFlag(flags, "offline");
+    parseStrictBoolFlag(flags, "allow-empty-db");
+    parseStrictBoolFlag(flags, "json");
+    if (!dryRunFlag && !offlineConfirmed) {
+      throw new Error(
+        "gc-blobs requires --offline (quiesced writers) when deleting objects, or pass --dry-run to inspect candidates safely",
+      );
+    }
+    if (!blobCfg) {
+      throw new Error("gc-blobs requires S3 configuration (FOLIO_S3_ENDPOINT, FOLIO_S3_BUCKET, FOLIO_S3_ACCESS_KEY, FOLIO_S3_SECRET_KEY)");
+    }
+    if (storage.driver === "sqlite") {
+      assertInitializedSqliteForGc(storage.path);
+    }
+  }
   const maxBodyFlag = typeof flags["max-body-bytes"] === "string" ? Number(flags["max-body-bytes"]) : undefined;
 
   let migrationMaxBytes: number | undefined;
@@ -432,7 +521,8 @@ async function main() {
       if (!s3Store) {
         throw new Error("gc-blobs requires S3 configuration (FOLIO_S3_ENDPOINT, FOLIO_S3_BUCKET, FOLIO_S3_ACCESS_KEY, FOLIO_S3_SECRET_KEY)");
       }
-      const offlineConfirmed = Boolean(flags["offline"]);
+      const offlineConfirmed = parseStrictBoolFlag(flags, "offline");
+      const allowEmptyDb = parseStrictBoolFlag(flags, "allow-empty-db");
       if (!dryRunFlag && !offlineConfirmed) {
         throw new Error(
           "gc-blobs requires --offline (quiesced writers) when deleting objects, or pass --dry-run to inspect candidates safely",
@@ -470,6 +560,14 @@ async function main() {
         candidates.push(obj.key);
       }
       if (!dryRunFlag && candidates.length > 0) {
+        if (!allowEmptyDb) {
+          const digests = await vellum.computeDigests();
+          if (digests.entries === 0 && digests.files === 0 && digests.snapshots === 0) {
+            throw new Error(
+              "Refusing to delete S3 objects against an empty database (0 entries/files/snapshots); verify --db / --pg-url / --pg-schema or pass --allow-empty-db",
+            );
+          }
+        }
         for (const key of candidates) {
           // Re-verify live DB references immediately before each S3 DELETE to guard against late references
           const latestReferenced = await vellum.listReferencedBlobKeys();

@@ -17,8 +17,16 @@ export const CASE_NAMESPACE = "case";
 export const MEMORY_NAMESPACE = "memory";
 
 function argVal(args: string[], flag: string): string | undefined {
-  const idx = args.indexOf(flag);
-  return idx !== -1 && idx + 1 < args.length ? args[idx + 1] : undefined;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === flag && i + 1 < args.length) {
+      return args[i + 1];
+    }
+    if (a.startsWith(`${flag}=`)) {
+      return a.slice(flag.length + 1);
+    }
+  }
+  return undefined;
 }
 
 export function resolveFolioStorageConfig(args: string[] = []): VellumDriverConfig {
@@ -122,17 +130,22 @@ export async function openFolioVellum(
       const autoCreate = opts.ensureBucket ?? process.env["FOLIO_S3_AUTO_CREATE_BUCKET"] === "1";
       if (autoCreate) {
         let bucketReady = false;
+        let inFlightEnsure: Promise<void> | null = null;
         const ensureOnce = async (): Promise<void> => {
           if (bucketReady) return;
-          await s3.ensureBucket();
-          bucketReady = true;
+          if (!inFlightEnsure) {
+            inFlightEnsure = s3
+              .ensureBucket()
+              .then(() => {
+                bucketReady = true;
+              })
+              .finally(() => {
+                inFlightEnsure = null;
+              });
+          }
+          return inFlightEnsure;
         };
-        try {
-          await ensureOnce();
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          console.warn(`[folio-storage] S3 bucket initialization deferred (text operations remain available): ${msg}`);
-        }
+        // Never block server / stdio startup on S3 network I/O; lazily ensure bucket on first binary PUT
         blobStore = {
           kind: s3.kind,
           async put(input) {

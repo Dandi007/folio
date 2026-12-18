@@ -97,7 +97,7 @@ The logical model is decoupled from physical storage: a single-file SQLite datab
 
 Modern LLMs are deeply trained on `Read (line ranges) / Write / Edit (targeted replacement) / Search (line-numbered hits)`. Folio's read/write surface deliberately aligns with these native habits so agents are never forced to re-read an entire file just to make a small edit:
 
-- **Flat single-level addressing**: no nested subdirectories inside a Case; one `list` reveals everything with zero path ambiguity.
+- **S3-style virtual paths**: no directory entities inside a Case; one `list` reveals everything with optional literal `prefix` filtering and zero directory-management tax.
 - **No re-read after write**: every write/edit receipt returns the updated `revision` and line count, enabling consecutive edits without redundant full reads (re-reading only on concurrent conflict).
 - **Line-first reading & surgical edits**: line-range reads, line-numbered search snippets, first-class targeted edits, and actionable ambiguity errors reporting matching line numbers.
 

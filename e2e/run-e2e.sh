@@ -190,15 +190,23 @@ run_core_http() {
       > "${E2E_VITEST_JSON_OUT}" 2>/dev/null || true
   fi
   if [[ "${vitest_rc}" -eq 0 && -z "${E2E_ONLY_TESTS:-}" ]]; then
-    echo "[e2e] Phase A.2: Verifying folio-cli gc-blobs safety gates (--offline required, dry-run report)..."
+    echo "[e2e] Phase A.2: Verifying folio-cli gc-blobs safety gates (--offline strict bool, nonexistent DB guard, dry-run)..."
     if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --older-than-hours 0 --json >/dev/null 2>&1; then
       echo "[e2e] SECURITY VIOLATION: gc-blobs allowed deletion without --offline!" >&2
       return 1
     fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline false --older-than-hours 0 --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted --offline false!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --db /tmp/does-not-exist-gc.db --offline --older-than-hours 0 --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs ran against nonexistent SQLite path!" >&2
+      return 1
+    fi
     local gc_json
-    gc_json="$(dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --older-than-hours 0 --dry-run --json)"
-    if ! node -e 'const r = JSON.parse(process.argv[1]); if (!r.ok || !(r.referenced_keys > 0) || !(r.scanned_objects >= r.referenced_keys) || typeof r.skipped_unmanaged !== "number") process.exit(1);' "${gc_json}"; then
-      echo "[e2e] gc-blobs dry-run check failed: ${gc_json}" >&2
+    gc_json="$(dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run=true --older-than-hours 0 --json)"
+    if ! node -e 'const r = JSON.parse(process.argv[1]); if (!r.ok || r.dry_run !== true || r.deleted_objects !== 0 || !(r.referenced_keys > 0) || !(r.scanned_objects >= r.referenced_keys) || typeof r.skipped_unmanaged !== "number") process.exit(1);' "${gc_json}"; then
+      echo "[e2e] gc-blobs dry-run=true check failed: ${gc_json}" >&2
       return 1
     fi
     echo "[e2e] gc-blobs verified: ${gc_json}"
