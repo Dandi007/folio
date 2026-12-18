@@ -4,7 +4,7 @@ import { TokenAuth } from "./auth.js";
 import { createFolioHttpServer } from "./http/server.js";
 import { createFolioMcpServer } from "./mcp/server.js";
 import { FolioService } from "./service.js";
-import { openFolioVellum, resolveFolioStorageConfig } from "./storage.js";
+import { openFolioVellum, resolveFolioBlobConfig, resolveFolioStorageConfig } from "./storage.js";
 
 function getArgValue(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
@@ -18,8 +18,9 @@ async function main() {
   const args = process.argv.slice(2);
   const isStdio = args.includes("--stdio");
   const storage = resolveFolioStorageConfig(args);
+  const blobs = resolveFolioBlobConfig(args);
 
-  const vellum = await openFolioVellum(storage);
+  const vellum = await openFolioVellum(storage, { ...(blobs ? { blobs } : {}) });
   const service = new FolioService(vellum);
 
   if (isStdio) {
@@ -57,7 +58,9 @@ async function main() {
   const server = createFolioHttpServer({ service, auth, authMode });
 
   server.listen(port, host, () => {
-    console.log(`[folio-server] listening on http://${host}:${port} (driver=${vellum.driver}, auth=${authMode})`);
+    console.log(
+      `[folio-server] listening on http://${host}:${port} (driver=${vellum.driver}, auth=${authMode}, blobs=${blobs ? "s3" : "none"})`,
+    );
   });
 
   const shutdown = () => {

@@ -12,14 +12,14 @@
 ### 1.1 读与发现（3 个，只读安全）
 
 1. **`folio_list`**
-   - 入参：`case_id?`、`updated_since?`（ISO 8601 时间下限）、`tag?`、`include_archived?`（默认 `false`）、`limit?`、`cursor?`
-   - 行为：未传 `case_id` 时按 `updated_at` 倒序列出未归档 Case（返回轻量元数据）；传 `case_id` 时一次返回该 Case 的完整元数据（`case`：`id / title / archived / tags / revision / created_at / updated_at / created_by / updated_by`）以及全部平铺文件清单（含 `index.md`、`golden-order.md`、`history.md` 及所有自由文件的 `revision`、`lines`、`bytes`、`updated_at`）。
+   - 入参：`case_id?`、`prefix?`（仅在传入 `case_id` 时有效，字面量相对路径前缀过滤）、`updated_since?`（ISO 8601 时间下限）、`tag?`、`include_archived?`（默认 `false`）、`limit?`、`cursor?`
+   - 行为：未传 `case_id` 时按 `updated_at` 倒序列出未归档 Case（返回轻量元数据）；传 `case_id` 时一次返回该 Case 的完整元数据以及全部（或匹配 `prefix` 的）平铺文件清单（含 `filename`、`content_kind`、`mime_type`、`sha256`、`revision`、`lines`、`bytes`、`updated_at`）。
 2. **`folio_search`**
    - 入参：`q`（必填）、`case_id?`、`include_archived?`（默认 `false`）、`limit?`
-   - 行为：跨 Case 或限定单 Case 全文检索（覆盖 `index.md`、自由文件与两本底账），返回轻量命中（含 `case_id`、`filename`、**命中行号 `line`**、`snippet`、`revision`、`lines`、`bytes`），便于直接局部读取或编辑。
+   - 行为：跨 Case 或限定单 Case 全文检索（覆盖 `index.md`、自由文件、两本底账以及二进制文件的文件名/标题），返回轻量命中（含 `case_id`、`filename`、**命中行号 `line`**（二进制文件为 `0`）、`snippet`、`revision`、`lines`、`bytes`）。
 3. **`folio_read`**
    - 入参：`case_id`（必填）、`filename?`（省略时默认 `"index.md"`）、`start_line?`、`end_line?`（1-based 闭区间，默认上限 400 行或 32 KiB）、`at_revision?`
-   - 行为：返回文件完整元数据 + 带行号的正文区间 + `total_lines / start_line / end_line / has_more`，不逼模型拉取全文。
+   - 行为：文本文件返回完整元数据 + 带行号正文区间 + `total_lines / start_line / end_line / has_more`；二进制文件返回结构化元信息（`content_kind: "binary"`、`mime_type`、`sha256`、`bytes`、`revision`）及流式 HTTP 下载路径 `download_path`，不返回原始字节或 base64。
 
 ### 1.2 Case 元数据管理（2 个）
 
@@ -42,14 +42,20 @@
 ### 1.4 统一文件写入与编辑（3 个，覆盖 `index.md` 与所有自由文件）
 
 8. **`folio_write_doc`**
-   - 入参：`case_id`（必填）、`filename`（必填，平铺文件名，禁止 `/`、`"golden-order.md"` 与 `"history.md"`）、`body`（必填）、`expected_revision?`（创建新自由文件时省略，整篇覆盖已有文件或 `index.md` 时必填）
-   - 行为：新建自由文件，或整篇更新 `index.md` / 已有自由文件；写 `index.md` 超过 `8 KiB` 时仍成功并在回执附 `INDEX_TOO_LARGE` 警告。回执返回最新 `revision / lines / bytes / updated_at`，后续连续编辑无需重读。
+   - 入参：`case_id`（必填）、`filename`（必填，合法相对路径，禁止根层 `"golden-order.md"` 与 `"history.md"`）、`body`（必填）、`expected_revision?`（创建新自由文件时省略，整篇覆盖已有文件或 `index.md` 时必填）
+   - 行为：新建纯文本自由文件，或整篇更新 `index.md` / 已有纯文本自由文件（试图覆盖二进制文件返 `CONTENT_KIND_MISMATCH`）；写 `index.md` 超过 `8 KiB` 时仍成功并在回执附 `INDEX_TOO_LARGE` 警告。回执返回最新 `revision / lines / bytes / updated_at`，后续连续编辑无需重读。
 9. **`folio_edit_doc`**
-   - 入参：`case_id`（必填）、`filename`（必填，禁止 `/`、`"golden-order.md"` 与 `"history.md"`）、`expected_revision`（必填）、`edits`（`[{old, new}]`，必填，精准局部替换）
-   - 行为：顺应大模型原生 `Edit` 直觉的局部精准修改，同样适用于 `index.md` 与自由文件（改 `index.md` 超 `8 KiB` 附 `INDEX_TOO_LARGE` 警告）。回执返回最新 `revision / lines / bytes / updated_at`，支持连续多次编辑免重读；多处命中时报错并直接返回匹配的行号列表。
+   - 入参：`case_id`（必填）、`filename`（必填，合法相对路径，禁止根层 `"golden-order.md"` 与 `"history.md"`）、`expected_revision`（必填）、`edits`（`[{old, new}]`，必填，精准局部替换）
+   - 行为：顺应大模型原生 `Edit` 直觉的局部精准修改（对二进制文件调用返 `BINARY_FILE`），同样适用于 `index.md` 与自由文件（改 `index.md` 超 `8 KiB` 附 `INDEX_TOO_LARGE` 警告）。回执返回最新 `revision / lines / bytes / updated_at`，支持连续多次编辑免重读；多处命中时报错并直接返回匹配的行号列表。
 10. **`folio_delete_doc`**
-    - 入参：`case_id`（必填）、`filename`（必填，禁止 `/` 及三个一等公民 `"index.md"` / `"golden-order.md"` / `"history.md"`）、`expected_revision`（必填）
-    - 行为：删除自由文件（从默认列表隐藏，此前版本快照仍可按 `at_revision` 只读回溯）。
+    - 入参：`case_id`（必填）、`filename`（必填，合法相对路径，禁止根层三个一等公民 `"index.md"` / `"golden-order.md"` / `"history.md"`）、`expected_revision`（必填）
+    - 行为：删除文本或二进制自由文件（从默认列表隐藏，此前版本快照仍可按 `at_revision` 只读回溯）。
+
+### 1.5 HTTP 流式二进制端点（复用 Bearer Token 鉴权）
+
+- `PUT /v1/cases/:case_id/files/<path>[?expected_revision=N]`（同时支持 `If-Match` 与 `Content-Type`，默认上限 `100 MiB`）：流式写入二进制文件并返回 `{ case_id, filename, content_kind, mime_type, bytes, sha256, revision, updated_at, updated_by }`。
+- `GET /v1/cases/:case_id/files/<path>[?at_revision=N]`：流式回传原始字节（同时兼容二进制与纯文本），附 `Content-Type`、`Content-Length`、`ETag`、`X-Folio-Revision`、`X-Folio-Content-Kind`、`X-Folio-Sha256`。
+- `DELETE /v1/cases/:case_id/files/<path>?expected_revision=N`（支持 `If-Match`）：删除自由文件。
 
 ---
 
@@ -75,7 +81,9 @@
 | `PROTECTED_FILE` | 试图用 `folio_delete_doc` 删除 `index.md` | `index.md` 不可删除；需要改写请用 `folio_write_doc` 或 `folio_edit_doc` |
 | `SUPERSEDES_NOT_FOUND` | `folio_add_golden_order` 的 `supersedes` 引用了不存在的 `#n` 编号 | 先读 `golden-order.md` 核对已有条目编号 |
 | `EDIT_NOT_FOUND` / `EDIT_AMBIGUOUS` | `edits[].old` 在正文中未命中或命中多处（`EDIT_AMBIGUOUS` 附带命中行号列表） | 依据返回行号补足上下文行确保唯一匹配，无需全量重读 |
-| `INVALID_INPUT` | 文件名含 `/` 或非法字符、缺必填字段、超单文件体积上限等 | 按返回字段提示修正参数 |
+| `BINARY_FILE` / `CONTENT_KIND_MISMATCH` | 对二进制文件执行纯文本编辑/覆写，或用二进制接口覆写已有纯文本文件 | 二进制资产走 HTTP `/v1/cases/:case_id/files/<path>` 或 `folio-cli asset`；跨类型替换需先删后建 |
+| `STORAGE_UNAVAILABLE` | S3 二进制存储未配置、不可达或对象字节/摘要校验不通过 | 仅二进制路径受影响（HTTP `503`），检查 S3 配置与连通性；纯文本操作可继续 |
+| `INVALID_INPUT` | 路径越界（`..`、前导/尾随 `/`、`//`、`\`）、缺必填字段、超体积上限等 | 按返回字段提示修正参数 |
 | `FORBIDDEN` *(可选鉴权扩展)* | 凭据无效、只读凭据尝试写入或跨租户访问 | 停止写入并报告权限不足 |
 
 ---
@@ -86,7 +94,7 @@
 
 1. **Case 骨架与独立元数据**：`folio_create_case` 创建 `revision=1` 的 Case 与三个初始文件（`index.md`、`golden-order.md`、`history.md`），`tags` 自动小写去重；`folio_update_case` 独立递增 Case `revision`，不改变 `index.md` 版本。
 2. **一等公民保护与 `index.md` 护栏**：`index.md` 可用 `folio_write_doc` / `folio_edit_doc` 读写，超 `8 KiB` 成功并附 `INDEX_TOO_LARGE` 警告，`folio_delete_doc` 删 `index.md` 返 `PROTECTED_FILE`；`folio_add_golden_order` 自动生成 `#1`、`#2` 并校验 `supersedes`；`folio_append_history` 自动生成 `#1`、`#2`；对两本底账调用 `write/edit/delete` 均返 `APPEND_ONLY`。
-3. **平铺自由文件与连续免重读编辑**：允许平铺文件名（如 `survey.md`），拒绝含 `/` 或越界路径（如 `research/a.md`、`../escape.md`）；`folio_write_doc` 后直接拿回执 `revision` 连续两次 `folio_edit_doc` 成功；`EDIT_AMBIGUOUS` 返回命中行号列表。
+3. **虚拟相对路径与连续免重读编辑**：允许根层及 S3 风格相对路径（如 `survey.md`、`phase4/notes.md`），拒绝越界或非法路径（如 `../escape.md`、`/abs.md`、`a//b.md`）；`folio_write_doc` 后直接拿回执 `revision` 连续两次 `folio_edit_doc` 成功；`EDIT_AMBIGUOUS` 返回命中行号列表。
 4. **并发 CAS 与历史快照**：旧 `expected_revision`（不论 Case 元数据或文件）返 `REVISION_CONFLICT`；`folio_read(at_revision=1)` 返回历史快照；删除自由文件后 `folio_list` 不可见，但其既有版本快照仍可按 `at_revision` 读取。
 5. **显式归档与活跃度排序**：对 `archived: true` 的 Case 写文件或追加底账会刷新 `updated_at` 但不取消 `archived: true`；`folio_list` 默认隐藏已归档、按 `updated_at` 倒序排列并支持 `updated_since` 与 `tag` 过滤。
 6. **渐进披露与行号检索**：`folio_read(case_id)` 省略 `filename` 默认读 `index.md`；传 `start_line / end_line` 返回带行号区间正文与 `has_more`；`folio_search` 返回命中行号且覆盖 `index.md`、`golden-order.md`、`history.md` 与自由文件。

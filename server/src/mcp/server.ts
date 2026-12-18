@@ -7,11 +7,12 @@ const READ_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "folio_list",
     description:
-      "List non-archived Cases sorted by updated_at descending (defaults to kind='case'; pass kind='memory' for Memory Cards or kind='all' for both), or return Case metadata alongside files when case_id is provided.",
+      "List non-archived Cases sorted by updated_at descending (defaults to kind='case'; pass kind='memory' for Memory Cards or kind='all' for both), or return Case metadata alongside files (with optional virtual path prefix filter) when case_id is provided.",
     inputSchema: {
       type: "object",
       properties: {
         case_id: { type: "string" },
+        prefix: { type: "string" },
         kind: { type: "string", enum: ["case", "memory", "all"] },
         pinned: { type: "boolean" },
         updated_since: { type: "string" },
@@ -43,7 +44,7 @@ const READ_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "folio_read",
     description:
-      "Read a file inside a Case with line numbers and optional start_line/end_line range or historical at_revision snapshot. Defaults to index.md when filename is omitted.",
+      "Read a file inside a Case with line numbers and optional start_line/end_line range or historical at_revision snapshot. Defaults to index.md when filename is omitted. For binary files, returns structured metadata and the HTTP download_path instead of raw bytes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -129,7 +130,8 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
   },
   {
     name: "folio_write_doc",
-    description: "Create a free doc or replace index.md / an existing free doc (requires expected_revision when overwriting).",
+    description:
+      "Create a UTF-8 text free doc (supporting S3-style relative paths like 'phase4/notes.md') or replace index.md / an existing text free doc (requires expected_revision when overwriting). For binary assets, use HTTP PUT /v1/cases/:case_id/files/<path> or folio-cli asset put.",
     inputSchema: {
       type: "object",
       properties: {
@@ -170,7 +172,7 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
   },
   {
     name: "folio_delete_doc",
-    description: "Delete a free doc (protected first-class files index.md, golden-order.md, history.md cannot be deleted).",
+    description: "Delete a text or binary free doc (protected first-class files index.md, golden-order.md, history.md cannot be deleted).",
     inputSchema: {
       type: "object",
       properties: {
@@ -283,7 +285,7 @@ function validateArgsAgainstSchema(toolName: string, rawArgs: unknown): Record<s
 
 export function createFolioMcpServer(service: FolioService, actor: ActorContext): Server {
   const server = new Server(
-    { name: "folio-server", version: "0.1.0" },
+    { name: "folio-server", version: "0.2.0" },
     {
       capabilities: { tools: {} },
       instructions: buildInstructions(actor),

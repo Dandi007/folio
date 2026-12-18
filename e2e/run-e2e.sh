@@ -31,7 +31,7 @@ cleanup() {
       if [[ "${exit_code}" -ne 0 ]]; then
         docker compose -p "${proj}" -f "${COMPOSE_FILE}" logs --no-color > "${RUN_OUT}/${proj}.logs.txt" 2>&1 || true
       fi
-      docker compose -p "${proj}" -f "${COMPOSE_FILE}" --profile runner --profile postgres down -v --remove-orphans >/dev/null 2>&1 || true
+      docker compose -p "${proj}" -f "${COMPOSE_FILE}" --profile runner --profile postgres --profile s3 down -v --remove-orphans >/dev/null 2>&1 || true
     fi
   done
   docker image rm -f "${E2E_IMAGE}" "${SERVER_IMAGE}" >/dev/null 2>&1 || true
@@ -121,8 +121,14 @@ run_core_http() {
   local proj="${PROJECT_BASE}-core"
   ACTIVE_PROJECTS+=("${proj}")
   echo ""
-  echo "[e2e] === Phase A: Core + Multi-Tenant + Concurrency + Protocol (HTTP, 01-06) ==="
-  dc "${proj}" up -d --wait folio-server
+  echo "[e2e] === Phase A: Core + Multi-Tenant + Concurrency + Protocol + S3 Binary (HTTP, 01-06, 09-11) ==="
+  dc "${proj}" --profile s3 up -d --wait rustfs
+  FOLIO_S3_ENDPOINT="http://rustfs:9000" \
+  FOLIO_S3_BUCKET="folio-e2e-blobs" \
+  FOLIO_S3_ACCESS_KEY="folio_e2e_key" \
+  FOLIO_S3_SECRET_KEY="folio_e2e_secret" \
+  FOLIO_MAX_BINARY_BYTES="1048576" \
+  dc "${proj}" --profile s3 up -d --wait folio-server
 
   local tok_a_write_json tok_a_read_json tok_a_actor2_json tok_b_write_json tok_exp_json tok_rev_json
   tok_a_write_json="$(issue_token "${proj}" --tenant tenant-a --actor user:alice --scope write --label e2e-a-write)"
@@ -155,6 +161,7 @@ run_core_http() {
     tests/06-protocol-robustness.e2e.ts
     tests/09-stateful-pbt.e2e.ts
     tests/10-memory-kind.e2e.ts
+    tests/11-virtual-paths-and-s3-binary.e2e.ts
   )
   if [[ -n "${E2E_ONLY_TESTS:-}" ]]; then
     read -r -a test_files <<< "${E2E_ONLY_TESTS}"
@@ -173,14 +180,56 @@ run_core_http() {
   FOLIO_TOKEN_B_WRITE="${tok_b_write}" \
   FOLIO_TOKEN_EXPIRED="${tok_exp}" \
   FOLIO_TOKEN_REVOKED="${tok_rev}" \
-  dc "${proj}" --profile runner run --rm e2e-runner \
+  dc "${proj}" --profile runner run --rm --no-deps e2e-runner \
     npx vitest run "${vitest_args[@]}" || vitest_rc=$?
 
   if [[ -n "${E2E_VITEST_JSON_OUT:-}" ]]; then
     mkdir -p "$(dirname "${E2E_VITEST_JSON_OUT}")"
-    dc "${proj}" --profile runner run --rm -T e2e-runner \
+    dc "${proj}" --profile runner run --rm --no-deps -T e2e-runner \
       node -e 'const fs=require("node:fs"); if (fs.existsSync("/state/vitest-results.json")) process.stdout.write(fs.readFileSync("/state/vitest-results.json","utf8"));' \
       > "${E2E_VITEST_JSON_OUT}" 2>/dev/null || true
+  fi
+  if [[ "${vitest_rc}" -eq 0 && -z "${E2E_ONLY_TESTS:-}" ]]; then
+    echo "[e2e] Phase A.2: Verifying folio-cli gc-blobs safety gates (--offline strict bool, nonexistent DB guard, dry-run)..."
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --older-than-hours 0 --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs allowed deletion without --offline!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline false --older-than-hours 0 --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted --offline false!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --db /tmp/does-not-exist-gc.db --offline --older-than-hours 0 --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs ran against nonexistent SQLite path!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --db=/data/folio.db --db /data/folio.db --offline --dry-run --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted duplicate --db flags!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run --older-than-hours=0 --db >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted value-less --db flag!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run --older-than-hours= --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted empty --older-than-hours=!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run --s3-prefix=/ --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted slash-only --s3-prefix=/!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run --s3-prefix=/// --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted slash-only --s3-prefix=///!" >&2
+      return 1
+    fi
+    local gc_json
+    gc_json="$(dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run=true --older-than-hours 0 --json)"
+    if ! node -e 'const r = JSON.parse(process.argv[1]); if (!r.ok || r.dry_run !== true || r.deleted_objects !== 0 || !(r.referenced_keys > 0) || !(r.scanned_objects >= r.referenced_keys) || typeof r.skipped_unmanaged !== "number") process.exit(1);' "${gc_json}"; then
+      echo "[e2e] gc-blobs dry-run=true check failed: ${gc_json}" >&2
+      return 1
+    fi
+    echo "[e2e] gc-blobs verified: ${gc_json}"
   fi
   return "${vitest_rc}"
 }
@@ -189,8 +238,13 @@ run_restart() {
   local proj="${PROJECT_BASE}-restart"
   ACTIVE_PROJECTS+=("${proj}")
   echo ""
-  echo "[e2e] === Phase B: Real Container Restart Persistence (07) ==="
-  dc "${proj}" up -d --wait folio-server
+  echo "[e2e] === Phase B: Real Container Restart Persistence (07, SQLite + RustFS) ==="
+  dc "${proj}" --profile s3 up -d --wait rustfs
+  FOLIO_S3_ENDPOINT="http://rustfs:9000" \
+  FOLIO_S3_BUCKET="folio-e2e-restart" \
+  FOLIO_S3_ACCESS_KEY="folio_e2e_key" \
+  FOLIO_S3_SECRET_KEY="folio_e2e_secret" \
+  dc "${proj}" --profile s3 up -d --wait folio-server
 
   local tok_a_write_json tok_rev_json tok_a_write tok_rev tok_rev_id
   tok_a_write_json="$(issue_token "${proj}" --tenant tenant-a --actor user:alice --scope write --label e2e-restart)"
@@ -205,19 +259,23 @@ run_restart() {
   FOLIO_RESTART_PHASE="prepare" \
   FOLIO_TOKEN_A_WRITE="${tok_a_write}" \
   FOLIO_TOKEN_REVOKED="${tok_rev}" \
-  dc "${proj}" --profile runner run --rm e2e-runner \
+  dc "${proj}" --profile runner run --rm --no-deps e2e-runner \
     npx vitest run tests/07-restart-persistence.e2e.ts
 
-  echo "[e2e] Phase B.2: Restarting folio-server container..."
-  dc "${proj}" restart folio-server
-  dc "${proj}" up -d --wait folio-server
+  echo "[e2e] Phase B.2: Restarting folio-server and rustfs containers..."
+  dc "${proj}" --profile s3 restart rustfs folio-server
+  FOLIO_S3_ENDPOINT="http://rustfs:9000" \
+  FOLIO_S3_BUCKET="folio-e2e-restart" \
+  FOLIO_S3_ACCESS_KEY="folio_e2e_key" \
+  FOLIO_S3_SECRET_KEY="folio_e2e_secret" \
+  dc "${proj}" --profile s3 up -d --wait rustfs folio-server
 
   echo "[e2e] Phase B.3: Verifying persistence & ledger continuation after restart..."
   FOLIO_TRANSPORT="http" \
   FOLIO_RESTART_PHASE="verify" \
   FOLIO_TOKEN_A_WRITE="${tok_a_write}" \
   FOLIO_TOKEN_REVOKED="${tok_rev}" \
-  dc "${proj}" --profile runner run --rm e2e-runner \
+  dc "${proj}" --profile runner run --rm --no-deps e2e-runner \
     npx vitest run tests/07-restart-persistence.e2e.ts
 }
 
@@ -353,9 +411,15 @@ run_postgres() {
   local proj="${PROJECT_BASE}-pg16"
   ACTIVE_PROJECTS+=("${proj}")
   echo ""
-  echo "[e2e] === Phase E: Stock PostgreSQL 16 Full E2E + Restart + Legacy SQLite Migration ==="
-  FOLIO_STORAGE="postgres" dc "${proj}" --profile postgres up -d --wait postgres
-  FOLIO_STORAGE="postgres" dc "${proj}" --profile postgres up -d --wait folio-server
+  echo "[e2e] === Phase E: Stock PostgreSQL 16 + RustFS Full E2E + Restart + Legacy SQLite Migration ==="
+  FOLIO_STORAGE="postgres" dc "${proj}" --profile postgres --profile s3 up -d --wait postgres rustfs
+  FOLIO_STORAGE="postgres" \
+  FOLIO_S3_ENDPOINT="http://rustfs:9000" \
+  FOLIO_S3_BUCKET="folio-e2e-pg-blobs" \
+  FOLIO_S3_ACCESS_KEY="folio_e2e_key" \
+  FOLIO_S3_SECRET_KEY="folio_e2e_secret" \
+  FOLIO_MAX_BINARY_BYTES="1048576" \
+  dc "${proj}" --profile postgres --profile s3 up -d --wait folio-server
 
   local tok_a_write_json tok_a_read_json tok_a_actor2_json tok_b_write_json tok_exp_json tok_rev_json
   tok_a_write_json="$(issue_token "${proj}" --tenant tenant-a --actor user:alice --scope write --label e2e-pg-a-write)"
@@ -385,7 +449,7 @@ run_postgres() {
   FOLIO_TOKEN_B_WRITE="${tok_b_write}" \
   FOLIO_TOKEN_EXPIRED="${tok_exp}" \
   FOLIO_TOKEN_REVOKED="${tok_rev}" \
-  dc "${proj}" --profile postgres --profile runner run --rm e2e-runner \
+  dc "${proj}" --profile postgres --profile runner run --rm --no-deps e2e-runner \
     npx vitest run \
       tests/01-lifecycle-crud.e2e.ts \
       tests/02-first-class-guardrails.e2e.ts \
@@ -394,20 +458,27 @@ run_postgres() {
       tests/05-multitenant-auth.e2e.ts \
       tests/06-protocol-robustness.e2e.ts \
       tests/09-stateful-pbt.e2e.ts \
-      tests/10-memory-kind.e2e.ts
+      tests/10-memory-kind.e2e.ts \
+      tests/11-virtual-paths-and-s3-binary.e2e.ts
 
-  echo "[e2e] Phase E.2: PG16 real restart persistence (07)..."
+  echo "[e2e] Phase E.2: PG16 + RustFS real restart persistence (07)..."
   FOLIO_STORAGE="postgres" FOLIO_TRANSPORT="http" FOLIO_RESTART_PHASE="prepare" \
   FOLIO_TOKEN_A_WRITE="${tok_a_write}" FOLIO_TOKEN_REVOKED="${tok_rev}" \
-  dc "${proj}" --profile postgres --profile runner run --rm e2e-runner \
+  dc "${proj}" --profile postgres --profile runner run --rm --no-deps e2e-runner \
     npx vitest run tests/07-restart-persistence.e2e.ts
 
-  FOLIO_STORAGE="postgres" dc "${proj}" --profile postgres restart postgres folio-server
-  FOLIO_STORAGE="postgres" dc "${proj}" --profile postgres up -d --wait postgres folio-server
+  FOLIO_STORAGE="postgres" dc "${proj}" --profile postgres --profile s3 restart postgres rustfs folio-server
+  FOLIO_STORAGE="postgres" \
+  FOLIO_S3_ENDPOINT="http://rustfs:9000" \
+  FOLIO_S3_BUCKET="folio-e2e-pg-blobs" \
+  FOLIO_S3_ACCESS_KEY="folio_e2e_key" \
+  FOLIO_S3_SECRET_KEY="folio_e2e_secret" \
+  FOLIO_MAX_BINARY_BYTES="1048576" \
+  dc "${proj}" --profile postgres --profile s3 up -d --wait postgres rustfs folio-server
 
   FOLIO_STORAGE="postgres" FOLIO_TRANSPORT="http" FOLIO_RESTART_PHASE="verify" \
   FOLIO_TOKEN_A_WRITE="${tok_a_write}" FOLIO_TOKEN_REVOKED="${tok_rev}" \
-  dc "${proj}" --profile postgres --profile runner run --rm e2e-runner \
+  dc "${proj}" --profile postgres --profile runner run --rm --no-deps e2e-runner \
     npx vitest run tests/07-restart-persistence.e2e.ts
 
   echo "[e2e] Phase E.3: Legacy v0.1 SQLite -> PG16 migration (cases + memory + snapshots + fl_* token hash preservation)..."

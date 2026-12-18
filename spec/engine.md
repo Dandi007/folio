@@ -9,7 +9,7 @@
 
 ## 1. 数据模型
 
-每个 **Case** 由「案件级元数据」与「一组平铺单层文件」组成（详见 [ADR-0004](../adr/0004-flat-case-and-llm-ergonomic-edits.md)、[ADR-0006](../adr/0006-simplify-v1-contract.md)）。
+每个 **Case** 由「案件级元数据」与「一组采用 S3 风格相对虚拟路径的文件」组成（详见 [ADR-0004](../adr/0004-flat-case-and-llm-ergonomic-edits.md)、[ADR-0006](../adr/0006-simplify-v1-contract.md)、[ADR-0008](../adr/0008-virtual-paths-and-s3-binary-files.md)）。
 
 ### 1.1 Case（案件元数据）
 
@@ -23,22 +23,25 @@
 | `created_at` / `updated_at` | `ISO 8601` | UTC 时间戳（Case 内任意文件写入、追加或删除也会刷新 `updated_at`） |
 | `created_by` / `updated_by` | `string` | 写入者身份（`actor`；本地单人实现可默认 `"local"`） |
 
-### 1.2 File（平铺文件）
+### 1.2 File（文件：S3 风格相对路径 + 文本/二进制统一模型）
 
-Case 内的所有文档——包括三个一等公民与全部自由文件——统一采用同一套 `File` 模型，平铺存放，不允许嵌套多级子目录：
+Case 内的所有文件——包括三个根层一等公民与全部自由文件（含文本与可选 S3 二进制附件）——统一采用同一套 `File` 模型；不建目录树实体，通过 `/` 分隔的相对路径键与字面量 `prefix` 过滤组织层级：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `case_id` | `string` | 所属 Case ID |
-| `filename` | `string` | 平铺单层文件名（≤ 255 字符，禁止 `/`、`\`、控制字符、`.`、`..`）；`<case_id>/<filename>` 为唯一坐标 |
-| `body` | `string` | UTF-8 纯文本正文（默认单文件上限 `1 MiB`，实现可按需配置） |
+| `filename` | `string` | S3 风格相对 POSIX 路径（总长 `1–512`，单段 `1–255`；禁止前导/尾随 `/`、`//`、`\`、控制字符、`.`、`..`）；`<case_id>/<filename>` 为唯一坐标 |
+| `content_kind` | `"text" \| "binary"` | 内容类型（默认 `"text"`）；同一存活路径禁止跨类型静默覆盖（`CONTENT_KIND_MISMATCH`） |
+| `mime_type` | `string` | 媒体类型（文本默认 `text/plain; charset=utf-8`，二进制默认 `application/octet-stream`） |
+| `sha256` | `string \| null` | 二进制文件的 64 位小写 hex SHA-256 摘要（文本行可为空） |
+| `body` | `string` | UTF-8 纯文本正文（默认上限 `1 MiB`）；二进制文件正文为空字符串，真实字节按租户内容寻址存放在可插拔 S3 兼容对象存储中（默认上限 `100 MiB`） |
 | `revision` | `integer` | 该文件独立版本号，创建为 `1`，每次更新或追加 `+1`；不同文件并发修改互不阻塞 |
-| `lines` | `integer` | 正文总行数（用于渐进披露与行号区间读取） |
-| `bytes` | `integer` | 正文 UTF-8 字节数 |
+| `lines` | `integer` | 文本总行数（二进制文件为 `0`） |
+| `bytes` | `integer` | UTF-8 或二进制真实字节数 |
 | `created_at` / `updated_at` | `ISO 8601` | UTC 时间戳 |
 | `created_by` / `updated_by` | `string` | 写入者身份（`actor`） |
 
-> **纯文本边界**：截图、录屏、压缩包等大二进制不进文档库；如需引用，直接将外部 URL 与摘要/校验和写在 Markdown 正文中，不额外维护文件级自定义 `meta` 字典。
+> **S3 二进制可选性**：未配置 S3 凭据或 S3 不可用时，仅二进制读写返回 `STORAGE_UNAVAILABLE`（HTTP `503`），所有纯文本操作与 MCP 读/写/检索均不受影响。
 
 ### 1.3 三个一等公民（First-Class Citizens）
 
@@ -59,7 +62,7 @@ Case 下有且只有三个保留文件名享有服务端强契约保护（详见
    - 护栏：**严格只追加**。任何 `write / edit / delete` 请求均被拒绝（`APPEND_ONLY`）。
    - 格式：服务端自动生成日期与单调递增编号 `#n`，条目仅包含单行 `title` 与 Markdown `body`。
 
-其余任意平铺文件名（如 `context.md`、`survey.md`、`design.md`）均为**自由文件**：服务端不强加任何模板或章节校验；语义上围绕各自主题维护最新最准确的最终态。
+其余任意合法相对路径（如 `context.md`、`phase4/notes.md`、`phase4/inputs/C1.png`）均为**自由文件**：服务端不强加任何模板或章节校验；三个一等公民仅锁定在根层（拒绝二进制写入），嵌套同名路径（如 `archive/index.md`）视为普通自由文件。
 
 ---
 

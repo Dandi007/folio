@@ -9,7 +9,7 @@
 
 ## 1. Data Model
 
-Every **Case** consists of case-level metadata plus a flat, single-level collection of files (see [ADR-0004](../adr/0004-flat-case-and-llm-ergonomic-edits.en.md) and [ADR-0006](../adr/0006-simplify-v1-contract.en.md)).
+Every **Case** consists of case-level metadata plus a collection of files addressed by S3-style relative virtual paths (see [ADR-0004](../adr/0004-flat-case-and-llm-ergonomic-edits.en.md), [ADR-0006](../adr/0006-simplify-v1-contract.en.md), and [ADR-0008](../adr/0008-virtual-paths-and-s3-binary-files.en.md)).
 
 ### 1.1 Case (Case-Level Metadata)
 
@@ -23,22 +23,25 @@ Every **Case** consists of case-level metadata plus a flat, single-level collect
 | `created_at` / `updated_at` | `ISO 8601` | UTC timestamps (any file write, append, or delete inside the Case also refreshes `updated_at`) |
 | `created_by` / `updated_by` | `string` | Writer identity (`actor`; local single-user servers may default to `"local"`) |
 
-### 1.2 File (Flat Files)
+### 1.2 File (Virtual Relative Paths + Unified Text/Binary Model)
 
-Every document inside a Case—both the three first-class citizens and all free docs—shares one uniform `File` schema in a flat single-level namespace (no nested directories):
+Every file inside a Case—both the three root first-class citizens and all free docs (text or optional S3-backed binary assets)—shares one uniform `File` schema with no directory entities, organized via `/`-delimited relative keys and literal `prefix` filtering:
 
 | Field | Type | Description |
 |---|---|---|
 | `case_id` | `string` | Owning Case ID |
-| `filename` | `string` | Flat single-level filename (≤ 255 chars; `/`, `\`, control chars, `.`, and `..` forbidden); `<case_id>/<filename>` is the unique address |
-| `body` | `string` | UTF-8 plain text content (default single-file limit `1 MiB`, configurable by implementation) |
+| `filename` | `string` | S3-style relative POSIX path (total `1–512` chars, each segment `1–255`; leading/trailing `/`, `//`, `\`, control chars, `.`, and `..` forbidden); `<case_id>/<filename>` is the unique address |
+| `content_kind` | `"text" \| "binary"` | Content kind (default `"text"`); silent cross-kind overwrite on a live path is rejected (`CONTENT_KIND_MISMATCH`) |
+| `mime_type` | `string` | Media type (defaults to `text/plain; charset=utf-8` for text, `application/octet-stream` for binary) |
+| `sha256` | `string \| null` | 64-char lowercase hex SHA-256 digest for binary files (`null` for text rows) |
+| `body` | `string` | UTF-8 plain text body (default limit `1 MiB`); empty string for binary files whose raw bytes live in pluggable S3-compatible object storage under tenant-scoped content-addressed keys (default limit `100 MiB`) |
 | `revision` | `integer` | Per-file independent revision, starts at `1`, increments by `+1` on each update or append; concurrent edits to different files never block one another |
-| `lines` | `integer` | Total line count (supports progressive disclosure and line-range reads) |
-| `bytes` | `integer` | UTF-8 byte length of `body` |
+| `lines` | `integer` | Total line count for text files (`0` for binary files) |
+| `bytes` | `integer` | UTF-8 or raw binary byte length |
 | `created_at` / `updated_at` | `ISO 8601` | UTC timestamps |
 | `created_by` / `updated_by` | `string` | Writer identity (`actor`) |
 
-> **Plain-Text Boundary**: Screenshots, recordings, archives, and other large binaries do not belong in the document store. When referencing them, put the external URL and a short note/checksum directly in Markdown body text—there is no separate per-file custom `meta` map.
+> **Optional S3 Binary Storage**: When S3 is unconfigured or unavailable, only binary operations return `STORAGE_UNAVAILABLE` (HTTP `503`); all plain-text MCP operations remain unaffected.
 
 ### 1.3 Three First-Class Citizens
 
@@ -59,7 +62,7 @@ Exactly three reserved filenames per Case carry server-side contract guardrails 
    - Guardrails: **Strictly append-only**. Any `write / edit / delete` request is rejected (`APPEND_ONLY`).
    - Format: Server assigns the date and monotonic entry number `#n`; each entry consists solely of a single-line `title` and Markdown `body`.
 
-All other flat filenames (e.g., `context.md`, `survey.md`, `design.md`) are **free docs**: no server-imposed template or heading schema; semantically each maintains the latest, most accurate final state for its topic.
+All other valid relative paths (e.g., `context.md`, `phase4/notes.md`, `phase4/inputs/C1.png`) are **free docs**: no server-imposed template or heading schema. First-class guardrails apply strictly at the Case root (and forbid binary writes to root first-class files); nested paths like `archive/index.md` behave as regular free docs.
 
 ---
 
