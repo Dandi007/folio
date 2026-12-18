@@ -434,6 +434,9 @@ async function main() {
       if (GC_BLOBS_VALUE_FLAGS.has(k) && (typeof v !== "string" || v.trim().length === 0)) {
         throw new Error(`Flag '--${k}' requires a non-empty value`);
       }
+      if (k === "s3-prefix" && typeof v === "string" && v.trim().replace(/^\/+|\/+$/g, "").length === 0) {
+        throw new Error("Flag '--s3-prefix' must not normalize to an empty prefix (e.g. '/' or '///')");
+      }
     }
     // Validate strict flags before resolving storage/S3 or opening DB
     const offlineConfirmed = parseStrictBoolFlag(flags, "offline");

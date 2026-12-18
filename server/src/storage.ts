@@ -60,7 +60,14 @@ export function resolveFolioBlobConfig(args: string[] = []): S3BlobStoreConfig |
     );
   }
   const region = argVal(args, "--s3-region") ?? process.env["FOLIO_S3_REGION"] ?? "us-east-1";
-  const prefix = argVal(args, "--s3-prefix") ?? process.env["FOLIO_S3_PREFIX"] ?? "";
+  const rawPrefix = argVal(args, "--s3-prefix") ?? process.env["FOLIO_S3_PREFIX"] ?? "";
+  let prefix = "";
+  if (rawPrefix.length > 0) {
+    prefix = rawPrefix.trim().replace(/^\/+|\/+$/g, "");
+    if (prefix.length === 0) {
+      throw new Error("Invalid S3 prefix: value must not normalize to an empty prefix (e.g. '/' or '///')");
+    }
+  }
   const rawPathStyle = (argVal(args, "--s3-force-path-style") ?? process.env["FOLIO_S3_FORCE_PATH_STYLE"] ?? "true")
     .trim()
     .toLowerCase();

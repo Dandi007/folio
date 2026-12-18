@@ -215,6 +215,14 @@ run_core_http() {
       echo "[e2e] SECURITY VIOLATION: gc-blobs accepted empty --older-than-hours=!" >&2
       return 1
     fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run --s3-prefix=/ --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted slash-only --s3-prefix=/!" >&2
+      return 1
+    fi
+    if dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run --s3-prefix=/// --json >/dev/null 2>&1; then
+      echo "[e2e] SECURITY VIOLATION: gc-blobs accepted slash-only --s3-prefix=///!" >&2
+      return 1
+    fi
     local gc_json
     gc_json="$(dc "${proj}" exec -T folio-server node dist/cli.js gc-blobs --offline --dry-run=true --older-than-hours 0 --json)"
     if ! node -e 'const r = JSON.parse(process.argv[1]); if (!r.ok || r.dry_run !== true || r.deleted_objects !== 0 || !(r.referenced_keys > 0) || !(r.scanned_objects >= r.referenced_keys) || typeof r.skipped_unmanaged !== "number") process.exit(1);' "${gc_json}"; then
