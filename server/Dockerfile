@@ -1,10 +1,13 @@
-FROM node:24.22.1-bookworm-slim AS builder
+ARG MAIN_BASE=node:24.22.1-bookworm-slim
+FROM ${MAIN_BASE} AS builder
 
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+ARG OFFLINE=0
+RUN if [ "$OFFLINE" != 1 ]; then apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*; fi
 ARG NPM_REGISTRY=""
 COPY package.json package-lock.json* ./
-RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi && npm install --no-audit --no-fund
+RUN if [ "$OFFLINE" = 1 ]; then test -d node_modules; else \
+    if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi && npm install --no-audit --no-fund; fi
 COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
