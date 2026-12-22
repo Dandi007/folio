@@ -1,3 +1,4 @@
+import { importedPolicy } from "./templates.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -283,6 +284,7 @@ export async function* readLegacyFolioSqliteRows(
         archived: Boolean(c.archived),
         tags,
         meta: {
+          ...importedPolicy(kind),
           description: typeof c.description === "string" ? c.description : "",
           pinned: Boolean(c.pinned),
         },

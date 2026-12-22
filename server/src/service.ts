@@ -76,20 +76,22 @@ function encodeDownloadPath(caseId: string, filename: string, atRevision?: numbe
   return atRevision !== undefined ? `${base}?at_revision=${atRevision}` : base;
 }
 
-// Frozen compatibility defaults for entries created before per-instance rules.
-const WORK_V1 = {
-  [INDEX_FILENAME]: "protected",
-  [GOLDEN_ORDER_FILENAME]: "append_only",
-  [HISTORY_FILENAME]: "append_only",
-} as const;
+function snapshot(entry: EntryRecord) {
+  const meta = entry.meta;
+  if (!meta || typeof meta.template !== "string" || typeof meta.fixed_files !== "boolean"
+    || !meta.file_rules || typeof meta.file_rules !== "object" || Array.isArray(meta.file_rules)) {
+    throw new FolioError("STORAGE_UNAVAILABLE", "Missing template snapshot. Run migrate-templates offline.");
+  }
+  return { template: meta.template, fixed_files: meta.fixed_files,
+    rules: meta.file_rules as Record<string, "protected" | "append_only"> };
+}
 
 function fixedFiles(entry: EntryRecord) {
-  return entry.meta?.["fixed_files"] === true || entry.namespace === MEMORY_NAMESPACE;
+  return snapshot(entry).fixed_files;
 }
 
 function fileRule(entry: EntryRecord, filename: string) {
-  const legacy = entry.namespace === MEMORY_NAMESPACE ? { [INDEX_FILENAME]: "protected" } : WORK_V1;
-  const rules = (entry.meta?.["file_rules"] ?? legacy) as Record<string, "protected" | "append_only">;
+  const { rules } = snapshot(entry);
   return Object.hasOwn(rules, filename) ? rules[filename] : undefined;
 }
 
@@ -114,7 +116,7 @@ function toCaseDto(entry: EntryRecord) {
   return {
     id: entry.id,
     kind,
-    template: entry.meta?.["template"] ?? (kind === "memory" ? "memory" : undefined),
+    template: snapshot(entry).template,
     fixed_files: fixedFiles(entry),
     title: entry.title,
     description,
@@ -761,6 +763,7 @@ export class FolioService {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
 
+    snapshot(resolved.entry);
     const metaMerge: Record<string, unknown> = {};
     if (params.metadata_patch !== undefined) {
       if (params.metadata !== undefined) {

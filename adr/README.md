@@ -23,3 +23,4 @@
 | [0010](./0010-work-scaffold.md) | 仅在创建时应用 Work 骨架 | Accepted |
 | [0011](./0011-metadata-patch.md) | Metadata 局部更新 | Accepted |
 | [0012](./0012-declarative-templates.md) | 声明式 Case 模板 | Accepted |
+| [0013](./0013-materialize-templates.md) | 一次性补齐历史实例的模板快照 | Accepted |

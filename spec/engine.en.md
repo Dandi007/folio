@@ -68,7 +68,7 @@ Each named definition requires a `files` object keyed by relative path. Optional
 
 ### 1.3 Work scaffold and file rules
 
-The server stores initial files and their rules atomically on creation. Template changes never affect existing instances. Cases predating rule snapshots retain Work v1 protections. An empty scaffold reserves no names, including `index.md`. Memory Cards always have a single protected text file.
+The server stores initial files and their rules atomically on creation. Template changes never affect existing instances. Existing stores require an offline [template migration](../adr/0013-materialize-templates.en.md). Missing snapshots block file mutations. An empty scaffold reserves no names, including `index.md`. Memory Cards always have a single protected text file.
 
 A Case can start with zero files (`template: "empty"`). Omitting `template` chooses the Work scaffold. Its three initial files carry the following rules.
 

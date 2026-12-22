@@ -54,3 +54,13 @@ Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 和存储�
 - [spec/skill.md](./spec/skill.md)（[English](./spec/skill.en.md)）— Plugin（Skill）契约：`ckpt` / `report` / `curate` 三件套 Skill 与日常纪律
 - [spec/testing.md](./spec/testing.md)（[English](./spec/testing.en.md)）— 端到端测试与验收规范：纯 Docker 黑盒 E2E、状态机模型对照与分层防线
 - [adr/README.md](./adr/README.md)（[English](./adr/README.en.md)）— 架构决策记录（ADR）：关键取舍与背后原因
+
+### 升级已有 Vellum 库
+
+使用新镜像，沿用目标库的存储参数和 schema。先备份并停止所有写入方，启动新版服务前依次执行以下命令。最后一次检查须返回 `pending=0`。核对数量、版本及保护规则后再开放写入。失败时保持停写，恢复备份和旧镜像。详见 [ADR-0013](./adr/0013-materialize-templates.md)。
+
+```bash
+node dist/cli.js migrate-templates --dry-run
+node dist/cli.js migrate-templates --offline
+node dist/cli.js migrate-templates --dry-run
+```

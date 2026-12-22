@@ -23,3 +23,4 @@ This directory records key design trade-offs behind Folio and why they were made
 | [0010](./0010-work-scaffold.en.md) | Creation-time Work scaffold | Accepted |
 | [0011](./0011-metadata-patch.en.md) | Partial Metadata updates | Accepted |
 | [0012](./0012-declarative-templates.en.md) | Declarative Case templates | Accepted |
+| [0013](./0013-materialize-templates.en.md) | Materialize historical template snapshots | Accepted |

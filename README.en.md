@@ -54,3 +54,13 @@ Folio is runtime-agnostic, storage-agnostic, and organized cleanly into 4 layers
 - [spec/skill.en.md](./spec/skill.en.md) ([简体中文](./spec/skill.md)) — Plugin (Skill) contract: orthogonal `ckpt` / `report` / `curate` Skills and daily habits
 - [spec/testing.en.md](./spec/testing.en.md) ([简体中文](./spec/testing.md)) — End-to-end testing & verification spec: pure-Docker black-box E2E, stateful model-based testing, and tiered gates
 - [adr/README.en.md](./adr/README.en.md) ([简体中文](./adr/README.md)) — Architecture Decision Records (ADRs): key trade-offs and rationale
+
+### Upgrading an existing Vellum store
+
+Use the new image with the same storage settings and schema. Back up the store and stop all writers. Run the following commands before starting the new service. The final check must report zero pending entries. Check counts, versions and guards before reopening writes. On failure, keep writers stopped and restore the backup and previous image. See [ADR-0013](./adr/0013-materialize-templates.en.md).
+
+```bash
+node dist/cli.js migrate-templates --dry-run
+node dist/cli.js migrate-templates --offline
+node dist/cli.js migrate-templates --dry-run
+```

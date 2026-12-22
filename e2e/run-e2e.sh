@@ -532,6 +532,27 @@ run_postgres() {
       })
       .catch((e) => { console.error(e); process.exit(1); });
   '
+
+  echo "[e2e] Phase E.4: Materialize pre-template PG16 policies without rewriting user state..."
+  dc "${proj}" exec -T folio-server node --input-type=module <<'JS'
+    import { Client } from "pg";
+    import { execFileSync } from "node:child_process";
+    import assert from "node:assert/strict";
+    const db = new Client({ connectionString: process.env.FOLIO_PG_URL });
+    await db.connect();
+    const read = async () => (await db.query(`SELECT * FROM entries WHERE tenant='legacy-t' ORDER BY id`)).rows;
+    const before = await read();
+    assert.equal(before.length, 2);
+    assert.deepEqual(before.map(r => r.meta.template), ["work", "memory"]);
+    await db.query(`UPDATE entries SET meta=meta-'file_rules'-'fixed_files'-'template' WHERE tenant='legacy-t'`);
+    const run = flag => JSON.parse(execFileSync("node", ["dist/cli.js", "migrate-templates", flag], { encoding: "utf8" }));
+    assert.equal(run("--dry-run").pending, 2);
+    assert.equal(run("--offline").changed, 2);
+    assert.equal(run("--offline").changed, 0);
+    assert.deepEqual(await read(), before);
+    await db.end();
+JS
+
 }
 
 case "${MODE}" in

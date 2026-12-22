@@ -18,6 +18,46 @@ describe("10. Single-file Memory Cards (kind='memory') & SessionStart Index", ()
     await client?.close();
   });
 
+  it("materializes archived Work, Memory and pre-template Empty policies once without changing revisions", async () => {
+    const dbPath = makeTempDbPath("policies-");
+    const seed = await FolioTestClient.connect({ transport: "stdio", stdioDbPath: dbPath });
+    const ids: string[] = [];
+    try {
+      for (const template of ["work", "memory", "empty", "agent"]) {
+        const { id } = await seed.callOk<{id: string}>("folio_create_case", {
+          title: template, template, pinned: true, metadata: { keep: 42 },
+        });
+        ids.push(id);
+        await seed.callOk("folio_update_case", { case_id: id, expected_revision: 1, archived: true });
+      }
+    } finally { await seed.close(); }
+    const db = new DatabaseSync(dbPath);
+    const rows = () => db.prepare("SELECT id, meta_json, revision, updated_at FROM entries ORDER BY id").all();
+    try {
+      db.exec("UPDATE entries SET meta_json=json_remove(meta_json,'$.template','$.fixed_files','$.file_rules') WHERE title IN ('work','memory')");
+      db.exec("UPDATE entries SET meta_json=json_remove(meta_json,'$.template','$.fixed_files') WHERE title='empty'");
+      const before = rows();
+      const run = (flag: string) => JSON.parse(execFileSync("node", [
+        env.stdioBin.replace(/index\.js$/, "cli.js"), "migrate-templates", "--storage", "sqlite", "--db", dbPath, flag,
+      ], { encoding: "utf8" }));
+      expect(run("--dry-run").pending).toBe(3);
+      expect(rows()).toEqual(before);
+      expect(run("--offline").changed).toBe(3);
+      const after = rows();
+      expect(run("--offline").changed).toBe(0);
+      expect(rows()).toEqual(after);
+      for (const [i, id] of ids.entries()) {
+        const row = after.find(r => r.id === id)!;
+        expect(row.revision).toBe(2);
+        expect(row.updated_at).toBe(before.find(r => r.id === id)!.updated_at);
+        const meta = JSON.parse(String(row.meta_json));
+        expect(meta).toMatchObject({ template: ["work","memory","empty","agent"][i], fixed_files: i === 1, metadata: { keep: 42 }, pinned: true });
+        expect(meta.file_rules).toEqual(i === 0 ? { "index.md": "protected", "history.md": "append_only", "golden-order.md": "append_only" }
+          : i === 1 ? { "index.md": "protected" } : {});
+      }
+    } finally { db.close(); }
+  });
+
   it("creates kind='memory' with m-* ID, single index.md only, blocks ledgers & extra files, and isolates default folio_list", async () => {
     const token = uniq("memfact");
     const mem = await client.callOk<{

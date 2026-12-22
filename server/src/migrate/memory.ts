@@ -1,3 +1,4 @@
+import { importedPolicy } from "./templates.js";
 import { closeSync, createReadStream, openSync, readSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { ExportEntryRow, ExportSnapshotRow, Vellum } from "@dandi007/vellum";
@@ -256,7 +257,7 @@ export async function migrateMemoryNdjsonFile(
         title,
         archived,
         tags,
-        meta: { description, pinned },
+        meta: { ...importedPolicy(MEMORY_NAMESPACE), description, pinned },
         revision: rev,
         deletedAt: null,
         createdAt,
