@@ -1,3 +1,4 @@
+import { templateNames } from "../templates.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { FolioService } from "../service.js";
@@ -65,7 +66,7 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "folio_create_case",
     description:
-      "Create a new Case (kind='case', template='work' by default, or 'empty' for zero files) or single-file Memory Card (kind='memory', scaffolds index.md only with m-* ID).",
+      "Create a Case from a named template. Default work, empty for zero files, memory for a fixed single-file Memory Card (also kind='memory').",
     inputSchema: {
       type: "object",
       properties: {
@@ -74,7 +75,7 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
         description: { type: "string" },
         pinned: { type: "boolean" },
         metadata: { type: "object", additionalProperties: true },
-        template: { type: "string", enum: ["work", "empty"] },
+        template: { type: "string", enum: templateNames },
         index_body: { type: "string" },
         tags: { type: "array", items: { type: "string" } },
       },

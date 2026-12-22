@@ -18,6 +18,10 @@
 
 每个 **Case** 由两部分组成：**极简的案件元数据**（`title / metadata / archived / tags / updated_at`）+ **一组采用 S3 风格相对虚拟路径的文件**（无目录树实体，支持按 `prefix` 过滤与可选 S3 二进制附件）。
 
+Template 在创建时写入文件、Metadata 和规则。修改或删除模板不影响已有实例。`memory` 固定为一个受保护的 `index.md`。`agent`、`user`、`workspace` 各自初始化可编辑的 `AGENTS.md`，默认 `metadata.role` 为模板名。业务含义由应用解释。
+
+例如用 `folio_create_case(title="Ada", template="agent")` 创建 Agent。JSON 格式和启动参数见[自定义模板](./spec/engine.md#templates)。
+
 Case 可从零个文件开始（`template: "empty"`）。省略 `template` 时使用 Work 骨架，三个初始文件各有以下保护规则。
 
 - **`index.md`**（一页纸封面）：永远保持**最终态**总览与目录。谁打开这个 Case，第一眼就能看清目标、当前状态、下一步、未决项与材料索引；不可删除，超 `8 KiB` 提示拆分，与自由文件共用统一的 `Read / Write / Edit` 接口。
@@ -38,7 +42,7 @@ Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 和存储�
 | 能力分组 | MCP 工具 | 职责摘要 |
 |---|---|---|
 | 读与发现 | `folio_list` / `folio_search` / `folio_read` | 按最近活跃度列 Case、列平铺文件、行号检索、默认读 `index.md` 与区间渐进读取 |
-| Case 管理 | `folio_create_case` / `folio_update_case` | 创建 Case（默认 Work，可选空 Case）、更新 `title / metadata / archived / tags` |
+| Case 管理 | `folio_create_case` / `folio_update_case` | 创建 Case（按模板创建，默认 Work）、更新 `title / metadata / archived / tags` |
 | 只追加底账 | `folio_add_golden_order` / `folio_append_history` | 分别向 `golden-order.md`（支持 `supersedes`）与 `history.md` 追加带编号条目 |
 | 统一文件操作 | `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` | 统一读写编辑 `index.md` 与自由文件（带 CAS 与写后免重读）；自由文件可删、一等公民禁删 |
 

@@ -9,6 +9,8 @@
 
 For an unfamiliar Case, call `folio_list(case_id)` first. Read existing files by name. An empty file list is valid. Apply the Work workflow below only to Work Cases with protected cover and append-only ledgers. Never create a missing cover or ledger implicitly.
 
+Inspect `fixed_files` and each file’s `rule` via `folio_list(case_id)` before adding or deleting files. Template names indicate origin only.
+
 ## 1. Scope & Boundary
 
 - **Skill-only distribution**: Decoupled from any specific agent runtime; the plugin ships on-demand Skills (methodology and operating guidance) without client lifecycle hooks, session binding, or execution loop control.

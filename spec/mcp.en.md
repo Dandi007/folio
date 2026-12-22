@@ -19,7 +19,9 @@ For collection listing, `metadata_filter` uses JSON containment, e.g. `{"app":{"
 
 HTTP clients POST the same arguments to `/v1/cases/create`, `/v1/cases/update` or `/v1/cases/list`. Responses contain the result directly, without an MCP envelope. The same authentication and scope checks apply.
 
-`folio_create_case` accepts `template: "work" | "empty"` for Cases. Work is the default. Empty creates zero files and rejects `index_body`. Memory Cards reject `template`. The template cannot be changed through updates.
+Choose `template` on `folio_create_case`. The MCP schema lists all available names. The defaults are `work` for ordinary Cases and `memory` for `kind="memory"`. Passing `template="memory"` selects the memory namespace. Conflicting kind and template, unknown names and `index_body` without a writable index return `INVALID_INPUT`. Creation metadata overrides template defaults by top-level key. `empty` starts with zero files.
+
+Creation, listing and updates report `template` when known and `fixed_files`. These fields are read-only. Use `metadata_filter` for discovery. See [template definitions](./engine.en.md#templates).
 
 `folio_list(case_id)` returns an optional `rule` per file. `protected` permits text updates only. `append_only` requires the corresponding ledger tool. Those tools reject ordinary files. Without a rule even a root Work filename is an ordinary file. Default reads return `NOT_FOUND` when `index.md` is absent. The cover size warning applies only to protected covers.
 

@@ -19,7 +19,9 @@
 
 HTTP 客户端将相同参数 POST 到 `/v1/cases/create`、`/v1/cases/update` 或 `/v1/cases/list`，直接接收结果对象。鉴权与权限检查同 MCP。
 
-`folio_create_case` 创建 Case 可传 `template: "work" | "empty"`，默认 `work`。`empty` 创建零文件，拒绝同时传 `index_body`。Memory Card 不接受 `template`。更新接口不能改模板。
+创建时用 `template` 选择模板，MCP 参数枚举列出可用名称。普通 Case 默认 `work`，`kind="memory"` 默认 `memory`。单传 `template="memory"` 自动选用 Memory 命名空间。类型与模板冲突、名称未知或没有可写的封面却传入 `index_body` 时返回 `INVALID_INPUT`。创建参数中的 Metadata 按顶层键覆盖模板默认值。`empty` 创建零文件。
+
+创建、列表与更新回执返回只读的 `template`（已知时）与 `fixed_files`。按角色发现请用 `metadata_filter`。详见[模板定义](./engine.md#templates)。
 
 `folio_list(case_id)` 的文件项可含 `rule`。`protected` 仅允许文本更新，`append_only` 只允许对应账本工具追加，账本工具拒绝普通文件。无规则文件即使与 Work 根文件同名也按普通文件处理。没有 `index.md` 时默认读返回 `NOT_FOUND`。封面大小警告只适用于受保护封面。
 

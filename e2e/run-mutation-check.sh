@@ -21,7 +21,7 @@ MUTANTS=(
   'inv3-allow-index-delete|server/src/service.ts|rule === "protected" && operation !== "text"|rule === "protected" && operation === "binary"|tests/02-first-class-guardrails.e2e.ts'
   "inv3-shift-index-8kib-threshold|server/src/validation.ts|bytes > INDEX_WARN_BYTES|bytes >= INDEX_WARN_BYTES|tests/02-first-class-guardrails.e2e.ts"
   "inv4-expose-archived-in-default-list|server/src/service.ts|includeArchived: Boolean\\(params\\.include_archived\\)|includeArchived: true|tests/03-search-and-listing.e2e.ts"
-  "inv-memory-allow-extra-files|server/src/service.ts|resolved\\.kind === \"memory\" && filename !== INDEX_FILENAME|resolved.kind !== resolved.kind && filename !== INDEX_FILENAME|tests/10-memory-kind.e2e.ts"
+  'inv-memory-allow-extra-files|server/src/service.ts|fixedFiles\(entry\) && !rule|false|tests/10-memory-kind.e2e.ts'
   'inv-memory-allow-ledgers|server/src/service.ts|rule !== "append_only"|rule !== "append_only" && entry.namespace !== MEMORY_NAMESPACE|tests/10-memory-kind.e2e.ts'
   "auth-bypass-readonly-scope|server/src/mcp/server.ts|actor\\.scope !== \"write\"|actor.scope !== actor.scope|tests/05-multitenant-auth.e2e.ts"
   "auth-bypass-token-gate|server/src/http/server.ts|opts\\.authMode === \"token\"|opts.authMode !== opts.authMode|tests/05-multitenant-auth.e2e.ts"

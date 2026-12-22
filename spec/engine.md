@@ -44,6 +44,28 @@ Case 内的所有文件——包括三个根层一等公民与全部自由文件
 
 > **S3 二进制可选性**：未配置 S3 凭据或 S3 不可用时，仅二进制读写返回 `STORAGE_UNAVAILABLE`（HTTP `503`），所有纯文本操作与 MCP 读/写/检索均不受影响。
 
+<a id="templates"></a>
+
+### 声明式 Case 模板
+
+Template 在创建时写入文件、Metadata 和规则。修改或删除模板不影响已有实例。`memory` 固定为一个受保护的 `index.md`。`agent`、`user`、`workspace` 各自初始化可编辑的 `AGENTS.md`，默认 `metadata.role` 为模板名。业务含义由应用解释。
+
+可选环境变量 `FOLIO_TEMPLATES_FILE` 指向服务端 UTF-8 JSON 文件。启动时加载，所有租户共用，勿放私密内容。重启后加载变更。定义不合法或与内置名称冲突时启动失败。
+
+```json
+{
+  "project": {
+    "metadata": { "category": "project" },
+    "fixed_files": true,
+    "files": {
+      "notes/main.md": { "body": "# {{title}}", "rule": "protected" }
+    }
+  }
+}
+```
+
+每个命名定义必须有 `files` 对象，以相对路径为键。`metadata` 为可选对象。文件正文默认空文本，模板正文只替换一轮 `{{title}}`。省略 `rule` 表示自由文件，`protected` 只允许更新文本。`append_only` 初始正文必须为空，限有专用追加工具的两个根账本路径。`fixed_files: true` 要求每个文件显式声明规则，创建后禁止增删文件。默认允许新增文件。
+
 ### 1.3 Work 骨架与文件规则
 
 创建时原子写入初始文件及规则，后续改动 Template 不影响已有实例。没有规则快照的存量 Case 沿用 Work v1 保护。空骨架不保留任何文件名，包含 `index.md`。Memory Card 始终只含一个受保护的文本文件。

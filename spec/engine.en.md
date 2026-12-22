@@ -44,6 +44,28 @@ Every file inside a Case—both the three root first-class citizens and all free
 
 > **Optional S3 Binary Storage**: When S3 is unconfigured or unavailable, only binary operations return `STORAGE_UNAVAILABLE` (HTTP `503`); all plain-text MCP operations remain unaffected.
 
+<a id="templates"></a>
+
+### Declarative Case templates
+
+Templates initialize files, Metadata and rules once. The instance keeps its own rules after a template changes or disappears. `memory` limits the inventory to one protected `index.md`. The `agent`, `user` and `workspace` templates start with an editable `AGENTS.md` and set `metadata.role` to the template name. Applications interpret these fields.
+
+The optional `FOLIO_TEMPLATES_FILE` points to a server-local UTF-8 JSON file read once at startup, shared across tenants. Use public defaults only. Restart to reload. Invalid definitions and collisions with built-in names prevent startup.
+
+```json
+{
+  "project": {
+    "metadata": { "category": "project" },
+    "fixed_files": true,
+    "files": {
+      "notes/main.md": { "body": "# {{title}}", "rule": "protected" }
+    }
+  }
+}
+```
+
+Each named definition requires a `files` object keyed by relative path. Optional `metadata` is an object. Each body defaults to empty text. Only `{{title}}` is expanded, once, in template bodies. Omit `rule` for a free file. `protected` allows text updates only. `append_only` starts empty and is supported only for the two root ledger paths with dedicated append tools. With `fixed_files: true`, all files must declare a rule and the inventory cannot change. Otherwise additional files are allowed.
+
 ### 1.3 Work scaffold and file rules
 
 The server stores initial files and their rules atomically on creation. Template changes never affect existing instances. Cases predating rule snapshots retain Work v1 protections. An empty scaffold reserves no names, including `index.md`. Memory Cards always have a single protected text file.

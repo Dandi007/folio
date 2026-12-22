@@ -18,6 +18,10 @@ Read the full manifesto in **[PHILOSOPHY.en.md](./PHILOSOPHY.en.md)**.
 
 Each **Case** consists of **minimal case metadata** (`title / metadata / archived / tags / updated_at`) plus a **collection of files addressed by S3-style relative virtual paths** (no directory entities, with literal `prefix` filtering and optional S3-backed binary assets).
 
+Templates initialize files, Metadata and rules once. The instance keeps its own rules after a template changes or disappears. `memory` limits the inventory to one protected `index.md`. The `agent`, `user` and `workspace` templates start with an editable `AGENTS.md` and set `metadata.role` to the template name. Applications interpret these fields.
+
+Create with `folio_create_case(title="Ada", template="agent")`. See [custom templates](./spec/engine.en.md#templates) for the JSON format and startup options.
+
 A Case can start with zero files (`template: "empty"`). Omitting `template` chooses the Work scaffold. Its three initial files carry the following rules.
 
 - **`index.md`** (the one-page cover): always holds the **final-state** overview and directory—goal, current status, next steps, open questions, and material index. Cannot be deleted, emits a soft warning above `8 KiB`, and uses the same uniform `Read / Write / Edit` tools as every other file.
@@ -38,7 +42,7 @@ Folio is runtime-agnostic, storage-agnostic, and organized cleanly into 4 layers
 | Group | MCP Tools | Summary |
 |---|---|---|
 | Read & Discover | `folio_list` / `folio_search` / `folio_read` | List Cases by recency, list flat files, line-numbered search, read `index.md` by default with line ranges |
-| Case Metadata | `folio_create_case` / `folio_update_case` | Create a Case (Work or empty), update `title / metadata / archived / tags` |
+| Case Metadata | `folio_create_case` / `folio_update_case` | Create a Case (named template, default Work), update `title / metadata / archived / tags` |
 | Append-Only Ledgers | `folio_add_golden_order` / `folio_append_history` | Append numbered entries to `golden-order.md` (with `supersedes`) and `history.md` respectively |
 | Uniform File Ops | `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` | Uniform read/write/edit for `index.md` and free docs (CAS + no-reread receipts); delete free docs only |
 

@@ -40,12 +40,6 @@ export function validateTitle(title: unknown): string {
   return title;
 }
 
-export function validateCaseKind(kind: unknown): CaseKind {
-  if (kind === undefined) return "case";
-  if (kind === "case" || kind === "memory") return kind;
-  throw new FolioError("INVALID_INPUT", "kind must be 'case' or 'memory'");
-}
-
 export function validateCaseKindFilter(kind: unknown, fallback: CaseKindFilter): CaseKindFilter {
   if (kind === undefined) return fallback;
   if (kind === "case" || kind === "memory" || kind === "all") return kind;
@@ -159,20 +153,6 @@ export function checkIndexSizeWarning(filename: string, bytes: number): FolioWar
     ];
   }
   return [];
-}
-
-export function buildDefaultIndex(title: string, kind: CaseKind = "case"): string {
-  const locale = (process.env.FOLIO_DEFAULT_LOCALE ?? "en").toLowerCase();
-  if (kind === "memory") {
-    if (locale === "zh") {
-      return `# ${title}\n\n## Fact\n\n## How to Verify\n\n## References\n`;
-    }
-    return `# ${title}\n\n## Fact\n\n## How to Verify\n\n## References\n`;
-  }
-  if (locale === "zh") {
-    return `# ${title}\n\n## 目标\n\n## 当前状态\n\n## 下一步\n`;
-  }
-  return `# ${title}\n\n## Goal\n\n## Status\n\n## Next\n`;
 }
 
 export function findAllMatches(text: string, needle: string, maxMatches = 20): { lines: number[]; firstIndex: number } {
