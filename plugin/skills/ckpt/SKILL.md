@@ -5,6 +5,8 @@ description: "Folio write-side skill: open/checkpoint/handover/close Cases (c-*)
 
 # Folio `ckpt` (Write: Checkpoint / Handover / Remember / Curate)
 
+For an unfamiliar Case, call `folio_list(case_id)` first. Read existing files by name. An empty file list is valid. Apply the Work workflow below only to Work Cases with protected cover and append-only ledgers. Never create a missing cover or ledger implicitly.
+
 Use `ckpt` for all Folio writes:
 - **Memory Cards (`kind="memory"`, `m-*`)**: for verifiable recurring facts, read [references/remember.md](references/remember.md).
 - **Case Curation / Hygiene**: for slimming oversized `index.md`, merging duplicates, or auditing stale Cases, read [references/curate.md](references/curate.md).

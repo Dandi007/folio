@@ -1,5 +1,7 @@
 # Folio `curate` (Slim / Merge / Archive Hygiene)
 
+Apply this workflow only to Work Cases. Check `folio_list(case_id)` for the protected cover and append-only ledgers first.
+
 Use `curate` to fight long-term entropy across single or multiple Folio **Cases**—keeping `index.md` concise and final-state, consolidating fragmented Cases, archiving stale work, and pruning noise without losing human intent or verifiable evidence.
 
 ## 1. Scope & Authorization Gate

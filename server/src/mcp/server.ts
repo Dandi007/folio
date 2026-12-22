@@ -65,7 +65,7 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "folio_create_case",
     description:
-      "Create a new Case (kind='case', default, scaffolds index.md + golden-order.md + history.md with c-* ID) or single-file Memory Card (kind='memory', scaffolds index.md only with m-* ID).",
+      "Create a new Case (kind='case', template='work' by default, or 'empty' for zero files) or single-file Memory Card (kind='memory', scaffolds index.md only with m-* ID).",
     inputSchema: {
       type: "object",
       properties: {
@@ -74,6 +74,7 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
         description: { type: "string" },
         pinned: { type: "boolean" },
         metadata: { type: "object", additionalProperties: true },
+        template: { type: "string", enum: ["work", "empty"] },
         index_body: { type: "string" },
         tags: { type: "array", items: { type: "string" } },
       },
@@ -175,7 +176,7 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
   },
   {
     name: "folio_delete_doc",
-    description: "Delete a text or binary free doc (protected first-class files index.md, golden-order.md, history.md cannot be deleted).",
+    description: "Delete a text or binary free doc (protected and append-only files cannot be deleted).",
     inputSchema: {
       type: "object",
       properties: {
@@ -194,7 +195,8 @@ const WRITE_TOOL_NAMES = new Set(WRITE_TOOL_DEFINITIONS.map((t) => t.name));
 function buildInstructions(actor: ActorContext): string {
   const base = [
     "Folio externalized context archive (Cases + single-file Memory Cards):",
-    "- Work Cases (kind='case', c-*): start with folio_read(case_id) to read index.md before selectively reading free docs; align constraints before folio_add_golden_order; append milestones to history.md and keep index.md final-state.",
+    "- Cases may be empty. Use folio_list(case_id) to discover files and rules. Without index.md, specify a filename for folio_read.",
+    "- Work Cases: start with folio_read(case_id) to read index.md before selectively reading free docs; align constraints before folio_add_golden_order; append milestones to history.md and keep index.md final-state.",
     "- Memory Cards (kind='memory', m-*): single-file verifiable facts stored in index.md only (list with folio_list(kind='memory'), search with folio_search(kind='memory'), update via folio_edit_doc/folio_write_doc on index.md).",
   ];
   if (actor.scope !== "write") {

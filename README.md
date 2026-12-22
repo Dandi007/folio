@@ -16,7 +16,9 @@
 
 **Folio** 是整个体系，里面的每一个聚合单元叫做一个 **Case**——就像桌面上一只硬壳文件夹，装着「这一件事」的全部材料。
 
-每个 **Case** 由两部分组成：**极简的案件元数据**（`title / archived / tags / updated_at`）+ **一组采用 S3 风格相对虚拟路径的文件**（无目录树实体，支持按 `prefix` 过滤与可选 S3 二进制附件）。Case 内可以包含任意多个文件，命名与格式完全自由；但有且只有 **三个根层一等公民（First-Class Citizens）** 享有服务端护栏：
+每个 **Case** 由两部分组成：**极简的案件元数据**（`title / metadata / archived / tags / updated_at`）+ **一组采用 S3 风格相对虚拟路径的文件**（无目录树实体，支持按 `prefix` 过滤与可选 S3 二进制附件）。
+
+Case 可从零个文件开始（`template: "empty"`）。省略 `template` 时使用 Work 骨架，三个初始文件各有以下保护规则。
 
 - **`index.md`**（一页纸封面）：永远保持**最终态**总览与目录。谁打开这个 Case，第一眼就能看清目标、当前状态、下一步、未决项与材料索引；不可删除，超 `8 KiB` 提示拆分，与自由文件共用统一的 `Read / Write / Edit` 接口。
 - **`golden-order.md`**（人类意图底账——命名取自于《艾尔登法环》中的黄金律法）：严格**只追加（append-only）**。记录经整理、理解、对齐后的人类约束、意志与取舍，保留原话与出处，不可原地篡改；改主意靠追加新条目并 `supersedes` 旧条目。
@@ -36,7 +38,7 @@ Folio 整体收敛为清晰的 4 层，与任何具体 Agent Runtime 和存储�
 | 能力分组 | MCP 工具 | 职责摘要 |
 |---|---|---|
 | 读与发现 | `folio_list` / `folio_search` / `folio_read` | 按最近活跃度列 Case、列平铺文件、行号检索、默认读 `index.md` 与区间渐进读取 |
-| Case 管理 | `folio_create_case` / `folio_update_case` | 创建 Case（自动建三个一等公民骨架）、更新 `title / archived / tags` |
+| Case 管理 | `folio_create_case` / `folio_update_case` | 创建 Case（默认 Work，可选空 Case）、更新 `title / metadata / archived / tags` |
 | 只追加底账 | `folio_add_golden_order` / `folio_append_history` | 分别向 `golden-order.md`（支持 `supersedes`）与 `history.md` 追加带编号条目 |
 | 统一文件操作 | `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` | 统一读写编辑 `index.md` 与自由文件（带 CAS 与写后免重读）；自由文件可删、一等公民禁删 |
 

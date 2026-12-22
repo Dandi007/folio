@@ -6,6 +6,7 @@ import { getEnv, uniq } from "./helpers/env.js";
 import { FolioTestClient } from "./helpers/mcp-client.js";
 
 interface RestartState {
+  emptyId: string;
   caseId: string;
   searchToken: string;
   binarySha1: string;
@@ -98,7 +99,11 @@ describe("07. Real Container Restart Persistence & Ledger Continuation (Docker E
       });
       expect(put2.status).toBe(200);
 
+      const empty = await client.callOk<{ id: string }>("folio_create_case", {
+        title: "No cover", template: "empty", metadata: { marker: searchToken },
+      });
       const state: RestartState = {
+        emptyId: empty.id,
         caseId: c.id,
         searchToken,
         binarySha1: createHash("sha256").update(binV1).digest("hex"),
@@ -109,6 +114,15 @@ describe("07. Real Container Restart Persistence & Ledger Continuation (Docker E
   } else {
     it("preserves all docs, historical snapshots, FTS search, revoked tokens, and continues ledger numbering at #3 after real container restart", async () => {
       const state = JSON.parse(readFileSync(statePath, "utf8")) as RestartState;
+      expect(await client.callOk("folio_list", { case_id: state.emptyId })).toMatchObject({
+        case: { metadata: { marker: state.searchToken } }, files: [],
+      });
+      await client.callOk("folio_write_doc", { case_id: state.emptyId, filename: "history.md", body: "ordinary" });
+      const detail = await client.callOk<{ files: object[] }>("folio_list", { case_id: state.caseId });
+      expect(detail.files).toEqual(expect.arrayContaining([
+        expect.objectContaining({ filename: "index.md", rule: "protected" }),
+        expect.objectContaining({ filename: "history.md", rule: "append_only" }),
+      ]));
 
       // 1) Revoked token MUST still be rejected with 401 after restart
       const revokedProbe = await fetch(env.mcpUrl, {

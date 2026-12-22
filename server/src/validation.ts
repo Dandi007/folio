@@ -3,7 +3,6 @@ import { FolioError, type CaseKind, type CaseKindFilter, type EditOp, type Folio
 export const INDEX_FILENAME = "index.md";
 export const GOLDEN_ORDER_FILENAME = "golden-order.md";
 export const HISTORY_FILENAME = "history.md";
-export const APPEND_ONLY_FILES = new Set<string>([GOLDEN_ORDER_FILENAME, HISTORY_FILENAME]);
 
 export const INDEX_WARN_BYTES = 8192;
 export const DEFAULT_MAX_FILE_BYTES = Number(process.env.FOLIO_MAX_FILE_BYTES ?? 1024 * 1024);

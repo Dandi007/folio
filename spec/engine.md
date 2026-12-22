@@ -44,13 +44,15 @@ Case 内的所有文件——包括三个根层一等公民与全部自由文件
 
 > **S3 二进制可选性**：未配置 S3 凭据或 S3 不可用时，仅二进制读写返回 `STORAGE_UNAVAILABLE`（HTTP `503`），所有纯文本操作与 MCP 读/写/检索均不受影响。
 
-### 1.3 三个一等公民（First-Class Citizens）
+### 1.3 Work 骨架与文件规则
 
-Case 下有且只有三个保留文件名享有服务端强契约保护（详见 [ADR-0005](../adr/0005-history-ledger-ckpt-and-drop-status-enum.md)、[ADR-0006](../adr/0006-simplify-v1-contract.md)）：
+创建时原子写入初始文件及规则，后续改动 Template 不影响已有实例。没有规则快照的存量 Case 沿用 Work v1 保护。空骨架不保留任何文件名，包含 `index.md`。Memory Card 始终只含一个受保护的文本文件。
+
+Case 可从零个文件开始（`template: "empty"`）。省略 `template` 时使用 Work 骨架，三个初始文件各有以下保护规则。
 
 1. **`index.md`（一页纸封面）**
    - 角色：打开 Case 的第一页，维护目标、当前状态、下一步、未决项与材料目录的**最终态**总览。
-   - 护栏：创建 Case 时自动生成极简骨架；与自由文件共用统一的 `Write / Edit` 读写语义（读取 Case 省略文件名时默认读 `index.md`）；**禁止删除**（`PROTECTED_FILE`）。
+   - 护栏：创建 Work Case 时自动生成极简骨架；与自由文件共用统一的 `Write / Edit` 读写语义（读取 Case 省略文件名时默认读 `index.md`）；**禁止删除**（`PROTECTED_FILE`）。
    - 体积软护栏：渲染/写入后字节数超过阈值（默认 `8 KiB`）时，写入仍成功，但回执返回 `INDEX_TOO_LARGE` 警告提示将细节拆分至自由文件。
 
 2. **`golden-order.md`（人类意图底账——命名取自于《艾尔登法环》中的黄金律法）**
@@ -73,7 +75,7 @@ Case 下有且只有三个保留文件名享有服务端强契约保护（详见
 
 - **`INV-1` 乐观锁（Revision CAS）**：更新 Case 元数据，或更新/编辑/删除已有文件，必须携带 `expected_revision`；若与当前 `revision` 不等，拒绝写入并返回 `REVISION_CONFLICT`（附当前 `revision`）。向 `golden-order.md` / `history.md` 追加由服务端原子取当前最大编号加一，不需要传 `expected_revision`。
 - **`INV-2` 整份版本快照（Versioning）**：每次更新、追加或删除前，服务端在同一事务内保存旧版本完整快照，支持按 `at_revision` 只读回溯任意历史版本。删除自由文件后，该文件从默认列表隐藏，但历史快照仍可按 `at_revision` 读取（不强制同名新建续接旧版本号）。
-- **`INV-3` 一等公民保护**：`golden-order.md` 与 `history.md` 拒绝任何非 `append` 的写/改/删操作（`APPEND_ONLY`）；`index.md` 拒绝删除（`PROTECTED_FILE`），并在超过 `8 KiB` 时于写回执附 `INDEX_TOO_LARGE` 软警告。
+- **`INV-3` Work Case 一等公民保护**：`golden-order.md` 与 `history.md` 拒绝任何非 `append` 的写/改/删操作（`APPEND_ONLY`）；`index.md` 拒绝删除（`PROTECTED_FILE`），并在超过 `8 KiB` 时于写回执附 `INDEX_TOO_LARGE` 软警告。
 - **`INV-4` 显式归档与活跃时间**：Case 内文件的写入、追加或删除会刷新 Case 的 `updated_at`，但**不会**隐式取消 `archived: true`；`archived` 只能经显式更新 Case 元数据改变。
 
 ---

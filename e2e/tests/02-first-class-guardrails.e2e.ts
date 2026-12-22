@@ -14,6 +14,42 @@ describe("02. First-Class Citizens & Input Guardrails (black-box E2E)", () => {
     await client?.close();
   });
 
+  it("keeps empty Cases independent from Work guards and application metadata", async () => {
+    const title = uniq("empty");
+    const { id: case_id } = await client.callOk<{ id: string }>("folio_create_case", { title, template: "empty" });
+    expect(await client.callOk("folio_list", { case_id })).toMatchObject({ files: [] });
+    expect((await client.callErr("folio_read", { case_id })).code).toBe("NOT_FOUND");
+    await client.callOk("folio_update_case", { case_id, expected_revision: 1, metadata: { template: "work" } });
+    for (const filename of ["index.md", "history.md", "golden-order.md"]) {
+      const args = { case_id, filename };
+      await client.callOk("folio_write_doc", { ...args, body: "ordinary" });
+      await client.callOk("folio_edit_doc", { ...args, expected_revision: 1, edits: [{ old: "ordinary", new: "updated" }] });
+      if (filename === "history.md") {
+        expect((await client.callErr("folio_append_history", { case_id, title, body: "blocked" })).code).toBe("INVALID_INPUT");
+      }
+      await client.callOk("folio_delete_doc", { ...args, expected_revision: 2 });
+    }
+    expect(await client.callOk("folio_list", { case_id })).toMatchObject({ files: [] });
+    for (const args of [{ template: "empty", index_body: "x" }, { template: "unknown" }, { kind: "memory", template: "empty" }]) {
+      expect((await client.callErr("folio_create_case", { title, ...args })).code).toBe("INVALID_INPUT");
+    }
+    const work = await client.callOk<{ id: string }>("folio_create_case", { title, template: "work" });
+    await client.callOk("folio_update_case", { case_id: work.id, expected_revision: 1, metadata: { file_rules: {}, template: "empty" } });
+    expect((await client.callErr("folio_delete_doc", { case_id: work.id, filename: "index.md", expected_revision: 1 })).code).toBe("PROTECTED_FILE");
+    expect((await client.callErr("folio_write_doc", { case_id: work.id, filename: "history.md", body: "x" })).code).toBe("APPEND_ONLY");
+  });
+
+  if (getEnv().transport === "http") it("allows binary files with Work names in empty Cases", async () => {
+    const { id } = await client.callOk<{ id: string }>("folio_create_case", { title: uniq("binary"), template: "empty" });
+    const { baseUrl, tokenAWrite } = getEnv();
+    for (const filename of ["index.md", "golden-order.md"]) {
+      const url = baseUrl + "/v1/cases/" + id + "/files/" + filename;
+      const headers = { authorization: "Bearer " + tokenAWrite };
+      expect((await fetch(url, { method: "PUT", headers, body: new Uint8Array([1]) })).status).toBe(200);
+      expect((await fetch(url + "?expected_revision=1", { method: "DELETE", headers })).status).toBe(200);
+    }
+  });
+
   it("protects index.md from deletion and enforces exact 8 KiB UTF-8 soft warning boundary", async () => {
     const c = await client.callOk<{ id: string }>("folio_create_case", {
       title: `Index Guardrails ${uniq("case")}`,

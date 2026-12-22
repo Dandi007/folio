@@ -44,13 +44,15 @@ Every file inside a Case—both the three root first-class citizens and all free
 
 > **Optional S3 Binary Storage**: When S3 is unconfigured or unavailable, only binary operations return `STORAGE_UNAVAILABLE` (HTTP `503`); all plain-text MCP operations remain unaffected.
 
-### 1.3 Three First-Class Citizens
+### 1.3 Work scaffold and file rules
 
-Exactly three reserved filenames per Case carry server-side contract guardrails (see [ADR-0005](../adr/0005-history-ledger-ckpt-and-drop-status-enum.en.md) and [ADR-0006](../adr/0006-simplify-v1-contract.en.md)):
+The server stores initial files and their rules atomically on creation. Template changes never affect existing instances. Cases predating rule snapshots retain Work v1 protections. An empty scaffold reserves no names, including `index.md`. Memory Cards always have a single protected text file.
+
+A Case can start with zero files (`template: "empty"`). Omitting `template` chooses the Work scaffold. Its three initial files carry the following rules.
 
 1. **`index.md` (One-Page Cover)**
    - Role: The entry page of a Case holding the **final-state** overview—goal, current status, next steps, open questions, and material directory.
-   - Guardrails: Scaffolded automatically when a Case is created; read and edited via the same uniform `Write / Edit` tools as free docs (reading a Case without specifying `filename` defaults to `index.md`); **cannot be deleted** (`PROTECTED_FILE`).
+   - Guardrails: Scaffolded automatically when a Work Case is created; read and edited via the same uniform `Write / Edit` tools as free docs (reading a Case without specifying `filename` defaults to `index.md`); **cannot be deleted** (`PROTECTED_FILE`).
    - Soft size guardrail: If the saved `index.md` exceeds the threshold (default `8 KiB`), the write succeeds and returns an `INDEX_TOO_LARGE` warning prompting detail to be split into free docs.
 
 2. **`golden-order.md` (Human-Intent Ledger — named after the Golden Order in *Elden Ring*)**
@@ -73,7 +75,7 @@ All writes pass through a single write gate enforcing **4 universal invariants**
 
 - **`INV-1` Optimistic Concurrency (Revision CAS)**: Updating Case metadata, or updating/editing/deleting an existing file, requires `expected_revision`. A mismatch is rejected with `REVISION_CONFLICT` (including the current `revision`). Appending to `golden-order.md` or `history.md` atomically allocates the next entry number without `expected_revision`.
 - **`INV-2` Full Version Snapshots (Versioning)**: Before every update, append, or delete, the server atomically stores a snapshot of the previous state so any prior version can be read via `at_revision`. Deleting a free doc hides it from default listings while keeping its prior snapshots readable by `at_revision` (cross-deletion revision continuity on recreate is not required).
-- **`INV-3` First-Class Protection**: `golden-order.md` and `history.md` reject any non-append write/edit/delete (`APPEND_ONLY`); `index.md` rejects deletion (`PROTECTED_FILE`) and emits an `INDEX_TOO_LARGE` soft warning above `8 KiB`.
+- **`INV-3` Work Case First-Class Protection**: `golden-order.md` and `history.md` reject any non-append write/edit/delete (`APPEND_ONLY`); `index.md` rejects deletion (`PROTECTED_FILE`) and emits an `INDEX_TOO_LARGE` soft warning above `8 KiB`.
 - **`INV-4` Explicit Archive & Activity Timestamps**: Writing, appending, or deleting files refreshes the owning Case's `updated_at`, but **never** implicitly clears `archived: true`; `archived` changes only via explicit Case metadata updates.
 
 ---
