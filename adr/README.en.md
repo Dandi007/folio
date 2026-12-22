@@ -19,3 +19,5 @@ This directory records key design trade-offs behind Folio and why they were made
 | [0006](./0006-simplify-v1-contract.en.md) | Simplify v1 Core Contract — Unify `index.md` File Model, Drop Redundant Constraints, and Decouple Multi-Tenant Extension | Accepted |
 | [0007](./0007-docker-blackbox-e2e-and-stateful-verification.en.md) | Adopt Pure-Docker Black-Box E2E, Stateful Model-Based Testing, and Tiered Verification as the Core Acceptance Moat | Accepted |
 | [0008](./0008-virtual-paths-and-s3-binary-files.en.md) | S3-Style Virtual Relative Paths and S3-Compatible Binary Files | Accepted |
+| [0009](./0009-case-metadata.en.md) | Application metadata on Cases | Accepted |
+| [0011](./0011-metadata-patch.en.md) | Partial Metadata updates | Accepted |

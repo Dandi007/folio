@@ -17,6 +17,7 @@ Every **Case** consists of case-level metadata plus a collection of files addres
 |---|---|---|
 | `id` | `string` | Unique immutable identifier, recommended format `c-<6hex>` (or implementation prefix) |
 | `title` | `string` | Case title, free text, non-empty (≤ 300 chars), not required to be unique |
+| `metadata` | JSON object | Application fields, default `{}`. Shares the Case revision. Independent of `description`, `pinned`, access rights and file revisions. |
 | `archived` | `boolean` | Archive flag, default `false` (hidden from default listing when `true`; recency is reflected by `updated_at`) |
 | `tags` | `string[]` | Optional tags; server normalizes to lowercase and deduplicates |
 | `revision` | `integer` | Case metadata revision, starts at `1`, increments by `+1` on explicit metadata updates |

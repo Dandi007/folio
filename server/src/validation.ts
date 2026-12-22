@@ -427,3 +427,16 @@ export function normalizeIsoTimestamp(field: string, value: unknown): string {
   }
   return new Date(ms).toISOString();
 }
+
+// Object-root JSON Merge Patch. Copy own keys only, including literal "__proto__".
+export function mergeMetadata(current: unknown, patch: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = Object.assign(Object.create(null),
+    current && typeof current === "object" && !Array.isArray(current) ? current : {});
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete result[key];
+    else if (typeof value === "object" && !Array.isArray(value)) {
+      result[key] = mergeMetadata(result[key], value as Record<string, unknown>);
+    } else result[key] = value;
+  }
+  return result;
+}
