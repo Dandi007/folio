@@ -1007,17 +1007,10 @@ export class FolioService {
     if (!resolved) {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
-    if (resolved.kind === "memory") {
-      throw new FolioError(
-        "INVALID_INPUT",
-        `Memory card '${resolved.entry.id}' is a single-file final-state record and does not support golden-order.md`,
-      );
-    }
-
     assertFileOperation(resolved.entry, GOLDEN_ORDER_FILENAME, "append");
     let needsHeader = false;
     try {
-      const appended = await this.vellum.entries(CASE_NAMESPACE).appendFile(actor, resolved.entry.id, GOLDEN_ORDER_FILENAME, {
+      const appended = await this.vellum.entries(resolved.kind).appendFile(actor, resolved.entry.id, GOLDEN_ORDER_FILENAME, {
         validate: (currentBody) => {
           needsHeader = currentBody.trim().length === 0;
           if (supersedes) {
@@ -1066,17 +1059,10 @@ export class FolioService {
     if (!resolved) {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
-    if (resolved.kind === "memory") {
-      throw new FolioError(
-        "INVALID_INPUT",
-        `Memory card '${resolved.entry.id}' is a single-file final-state record and does not support history.md`,
-      );
-    }
-
     assertFileOperation(resolved.entry, HISTORY_FILENAME, "append");
     let needsHeader = false;
     try {
-      const appended = await this.vellum.entries(CASE_NAMESPACE).appendFile(actor, resolved.entry.id, HISTORY_FILENAME, {
+      const appended = await this.vellum.entries(resolved.kind).appendFile(actor, resolved.entry.id, HISTORY_FILENAME, {
         validate: (currentBody) => {
           needsHeader = currentBody.trim().length === 0;
         },

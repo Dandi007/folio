@@ -17,12 +17,12 @@ fi
 # Define targeted mutants: <name>|<relative_file>|<search_regex>|<replace_expr>|<e2e_target_tests>
 MUTANTS=(
   "inv1-bypass-cas|server/src/service.ts|expectedRevision: params\\.expected_revision|expectedRevision: resolved.entry.revision|tests/01-lifecycle-crud.e2e.ts"
-  "inv3-allow-ledger-overwrite|server/src/service.ts|APPEND_ONLY_FILES\\.has\\(filename\\)|false|tests/02-first-class-guardrails.e2e.ts"
-  "inv3-allow-index-delete|server/src/service.ts|filename === \"index\\.md\"|false|tests/02-first-class-guardrails.e2e.ts"
+  'inv3-allow-ledger-overwrite|server/src/service.ts|rule === "append_only"|false|tests/02-first-class-guardrails.e2e.ts'
+  'inv3-allow-index-delete|server/src/service.ts|rule === "protected" && operation !== "text"|rule === "protected" && operation === "binary"|tests/02-first-class-guardrails.e2e.ts'
   "inv3-shift-index-8kib-threshold|server/src/validation.ts|bytes > INDEX_WARN_BYTES|bytes >= INDEX_WARN_BYTES|tests/02-first-class-guardrails.e2e.ts"
   "inv4-expose-archived-in-default-list|server/src/service.ts|includeArchived: Boolean\\(params\\.include_archived\\)|includeArchived: true|tests/03-search-and-listing.e2e.ts"
   "inv-memory-allow-extra-files|server/src/service.ts|resolved\\.kind === \"memory\" && filename !== INDEX_FILENAME|resolved.kind !== resolved.kind && filename !== INDEX_FILENAME|tests/10-memory-kind.e2e.ts"
-  "inv-memory-allow-ledgers|server/src/service.ts|if \\(resolved\\.kind === \"memory\"\\)|if (resolved.kind !== resolved.kind)|tests/10-memory-kind.e2e.ts"
+  'inv-memory-allow-ledgers|server/src/service.ts|rule !== "append_only"|rule !== "append_only" && entry.namespace !== MEMORY_NAMESPACE|tests/10-memory-kind.e2e.ts'
   "auth-bypass-readonly-scope|server/src/mcp/server.ts|actor\\.scope !== \"write\"|actor.scope !== actor.scope|tests/05-multitenant-auth.e2e.ts"
   "auth-bypass-token-gate|server/src/http/server.ts|opts\\.authMode === \"token\"|opts.authMode !== opts.authMode|tests/05-multitenant-auth.e2e.ts"
   "tenant-drop-search-filter|server/src/service.ts|this\\.vellum\\.search\\(actor, \\{|this.vellum.search({ ...actor, tenant: \"tenant-a\" }, {|tests/05-multitenant-auth.e2e.ts"
