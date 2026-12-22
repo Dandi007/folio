@@ -20,3 +20,4 @@
 | [0007](./0007-docker-blackbox-e2e-and-stateful-verification.md) | 以纯 Docker 黑盒端到端测试、状态机模型对照与分层防线作为核心验收体系 | Accepted |
 | [0008](./0008-virtual-paths-and-s3-binary-files.md) | S3 风格相对虚拟路径与 S3 兼容协议二进制文件支持 | Accepted |
 | [0009](./0009-case-metadata.md) | Case 自定义 Metadata | Accepted |
+| [0011](./0011-metadata-patch.md) | Metadata 局部更新 | Accepted |

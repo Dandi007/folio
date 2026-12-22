@@ -11,6 +11,8 @@
 
 ### Case Metadata
 
+Prefer `metadata_patch` on `folio_update_case` for partial updates. Send an object with `expected_revision`. Merge nested objects recursively, delete keys with `null`, and replace arrays and scalar values. For example, `{"app":{"color":null}}` removes the color while retaining the role. An empty patch leaves the fields unchanged. Supplying both `metadata` and `metadata_patch` returns `INVALID_INPUT`.
+
 `folio_create_case` and `folio_update_case` accept an optional JSON object `metadata`. With `expected_revision`, updates replace the entire object. Omit it to preserve the value or pass `{}` to clear it. Creation, updates and both `folio_list` modes return it. Existing entries default to `{}`.
 
 For collection listing, `metadata_filter` uses JSON containment, e.g. `{"app":{"role":"editor"}}`. An empty filter matches all. The server combines this with `pinned`, tag, archive and visibility filters before cursor pagination. Supplying it alongside `case_id` is invalid.
@@ -35,7 +37,7 @@ HTTP clients POST the same arguments to `/v1/cases/create`, `/v1/cases/update` o
    - Input: `title` (required), `index_body?` (optional initial `index.md` body; minimal default scaffold generated if omitted), `tags?`, `description?`, `pinned?`, `metadata?`
    - Behavior: Creates a Case (`revision=1`) along with `index.md` (`revision=1`) and empty append-only `golden-order.md` and `history.md`.
 5. **`folio_update_case`**
-   - Input: `case_id` (required), `expected_revision` (required, Case metadata revision), `title?`, `archived?`, `tags?`, `description?`, `pinned?`, `metadata?`
+   - Input: `case_id` (required), `expected_revision` (required, Case metadata revision), `title?`, `archived?`, `tags?`, `description?`, `pinned?`, `metadata?`, `metadata_patch?`
    - Behavior: Explicitly updates Case-level metadata or archive state, fully decoupled from file revisions. Returns updated Case `revision` and `updated_at`.
 
 ### 1.3 Append-Only Ledgers (2 tools)
@@ -104,7 +106,7 @@ Business errors return standard MCP tool errors (`isError: true`) with a structu
 2. **First-Class Protection & `index.md` Guardrail**: `index.md` supports `folio_write_doc` / `folio_edit_doc`, succeeds above `8 KiB` with `INDEX_TOO_LARGE`, and rejects `folio_delete_doc` with `PROTECTED_FILE`; `folio_add_golden_order` auto-numbers `#1`, `#2` and validates `supersedes`; `folio_append_history` auto-numbers `#1`, `#2`; `write / edit / delete` on either ledger returns `APPEND_ONLY`.
 3. **Virtual Relative Paths & Chained No-Reread Edits**: Root and S3-style relative paths (e.g., `survey.md`, `phase4/notes.md`) succeed while traversal or malformed paths (`../escape.md`, `/abs.md`, `a//b.md`) fail with `INVALID_INPUT`; after `folio_write_doc`, two chained `folio_edit_doc` calls using the returned `revision` succeed without re-reading; `EDIT_AMBIGUOUS` returns matching line numbers.
 4. **Concurrency CAS & Snapshots**: Stale `expected_revision` (on Case metadata or any file) returns `REVISION_CONFLICT`; `folio_read(at_revision=1)` returns the prior snapshot; deleting a free doc hides it from `folio_list` while earlier snapshots remain readable via `at_revision`.
-5. **Explicit Archive & Recency Sorting**: Writing or appending files inside an `archived: true` Case refreshes `updated_at` without clearing `archived: true`; `folio_list` hides archived Cases by default, sorts by `updated_at` descending, and supports `updated_since` and `tag`.
+5. **Explicit Archive & Recency Sorting**: Writing or appending files inside an `archived: true` Case refreshes `updated_at` without clearing `archived: true`; `folio_list` hides archived Cases by default, sorts by `updated_at` descending, and supports `updated_since` and `tag`. Verify discovery before pagination, sibling preservation, null deletion, array replacement and stale revision rejection over HTTP and MCP.
 6. **Progressive Disclosure & Line-Numbered Search**: `folio_read(case_id)` without `filename` reads `index.md`; `start_line / end_line` returns line-numbered ranges and `has_more`; `folio_search` returns matching line numbers across `index.md`, `golden-order.md`, `history.md`, and free docs.
 
 ### 4.2 Optional Extension Check (1 item, when Multi-Tenant & Auth Profile is enabled)

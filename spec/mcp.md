@@ -11,6 +11,8 @@
 
 ### Case 自定义 Metadata
 
+局部更新优先用 `folio_update_case` 的 `metadata_patch`，传对象和 `expected_revision`。嵌套对象递归合并，`null` 删除键，数组和标量整体替换。例如 `{"app":{"color":null}}` 只删除颜色，保留角色。空补丁保留全部字段。与 `metadata` 同传返回 `INVALID_INPUT`。
+
 `folio_create_case`、`folio_update_case` 可传 JSON 对象 `metadata`。更新时通过 `expected_revision` 校验后整体替换，省略保留原值，传 `{}` 清空。创建、更新和 `folio_list` 两种模式均返回该字段，旧数据默认 `{}`。
 
 列举集合时，`metadata_filter` 按 JSON 包含关系匹配，例如 `{"app":{"role":"editor"}}`。空对象匹配全部。服务端先按可见范围、归档、标签、`pinned` 和 Metadata 联合筛选，再按游标分页。与 `case_id` 同传报错。
@@ -35,7 +37,7 @@ HTTP 客户端将相同参数 POST 到 `/v1/cases/create`、`/v1/cases/update` �
    - 入参：`title`（必填）、`index_body?`（可选初始 `index.md` 正文；省略时生成极简默认骨架）、`tags?`、`description?`、`pinned?`、`metadata?`
    - 行为：创建 Case（`revision=1`），同步生成 `index.md`（`revision=1`）及空的只追加 `golden-order.md`、`history.md`。
 5. **`folio_update_case`**
-   - 入参：`case_id`（必填）、`expected_revision`（必填，Case 元数据版本）、`title?`、`archived?`、`tags?`、`description?`、`pinned?`、`metadata?`
+   - 入参：`case_id`（必填）、`expected_revision`（必填，Case 元数据版本）、`title?`、`archived?`、`tags?`、`description?`、`pinned?`、`metadata?`、`metadata_patch?`
    - 行为：显式修改 Case 级元数据或归档状态，与文件正文版本完全解耦；回执返回最新 Case `revision` 与 `updated_at`。
 
 ### 1.3 只追加底账写入（2 个）
@@ -104,7 +106,7 @@ HTTP 客户端将相同参数 POST 到 `/v1/cases/create`、`/v1/cases/update` �
 2. **一等公民保护与 `index.md` 护栏**：`index.md` 可用 `folio_write_doc` / `folio_edit_doc` 读写，超 `8 KiB` 成功并附 `INDEX_TOO_LARGE` 警告，`folio_delete_doc` 删 `index.md` 返 `PROTECTED_FILE`；`folio_add_golden_order` 自动生成 `#1`、`#2` 并校验 `supersedes`；`folio_append_history` 自动生成 `#1`、`#2`；对两本底账调用 `write/edit/delete` 均返 `APPEND_ONLY`。
 3. **虚拟相对路径与连续免重读编辑**：允许根层及 S3 风格相对路径（如 `survey.md`、`phase4/notes.md`），拒绝越界或非法路径（如 `../escape.md`、`/abs.md`、`a//b.md`）；`folio_write_doc` 后直接拿回执 `revision` 连续两次 `folio_edit_doc` 成功；`EDIT_AMBIGUOUS` 返回命中行号列表。
 4. **并发 CAS 与历史快照**：旧 `expected_revision`（不论 Case 元数据或文件）返 `REVISION_CONFLICT`；`folio_read(at_revision=1)` 返回历史快照；删除自由文件后 `folio_list` 不可见，但其既有版本快照仍可按 `at_revision` 读取。
-5. **显式归档与活跃度排序**：对 `archived: true` 的 Case 写文件或追加底账会刷新 `updated_at` 但不取消 `archived: true`；`folio_list` 默认隐藏已归档、按 `updated_at` 倒序排列并支持 `updated_since` 与 `tag` 过滤。
+5. **显式归档与活跃度排序**：对 `archived: true` 的 Case 写文件或追加底账会刷新 `updated_at` 但不取消 `archived: true`；`folio_list` 默认隐藏已归档、按 `updated_at` 倒序排列并支持 `updated_since` 与 `tag` 过滤。 通过 HTTP 和 MCP 验证分页前发现、保留同级字段、null 删除、数组替换及过期 revision 拒写。
 6. **渐进披露与行号检索**：`folio_read(case_id)` 省略 `filename` 默认读 `index.md`；传 `start_line / end_line` 返回带行号区间正文与 `has_more`；`folio_search` 返回命中行号且覆盖 `index.md`、`golden-order.md`、`history.md` 与自由文件。
 
 ### 4.2 可选扩展（1 项，启用多租户与鉴权部署时验证）

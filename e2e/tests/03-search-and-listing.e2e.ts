@@ -15,6 +15,22 @@ describe("03. Listing, Archiving, Pagination & Multilingual Search (black-box E2
   afterAll(async () => {
     await client?.close();
   });
+
+  it("patches nested metadata without losing siblings and rejects ambiguous writes", async () => {
+    const { id: case_id } = await client.callOk<{ id: string }>("folio_create_case", {
+      title: uniq("patch"), metadata: { app: { role: "reader", color: "blue" }, keep: true, tags: [1, 2] },
+    });
+    const patch = { case_id, expected_revision: 1, metadata_patch: { app: { color: null, name: "a" }, tags: [3] } };
+    for (const bad of [{ ...patch, metadata: {} }, { ...patch, metadata_patch: [] }]) {
+      expect((await client.callErr("folio_update_case", bad)).code).toBe("INVALID_INPUT");
+    }
+    const result = await client.callOk<{ metadata: object }>("folio_update_case", patch);
+    expect(result.metadata).toEqual({ app: { role: "reader", name: "a" }, keep: true, tags: [3] });
+    expect((await client.callErr("folio_update_case", patch)).code).toBe("REVISION_CONFLICT");
+    expect(await client.callOk("folio_list", { metadata_filter: { app: { name: "a" } } })).toMatchObject({
+      cases: expect.arrayContaining([expect.objectContaining({ id: case_id })]),
+    });
+  });
   it("discovers same-title cases by metadata before pagination and replaces metadata by CAS", async () => {
     const title = uniq("identity");
     const metadata = { app: { role: "agent", group: title } };
@@ -52,7 +68,11 @@ describe("03. Listing, Archiving, Pagination & Multilingual Search (black-box E2
     expect(await (await post("list", { metadata_filter: metadata }, tokenBWrite)).json()).toMatchObject({ cases: [] });
     const patch = { case_id, expected_revision: 1, metadata: {} };
     expect((await post("update", patch, tokenARead)).status).toBe(403);
-    expect(await (await post("update", patch)).json()).toMatchObject({ metadata: {}, revision: 2 });
+    const cleared = await (await post("update", patch)).json();
+    expect(cleared).toMatchObject({ metadata: {}, revision: 2 });
+    expect(cleared.metadata).toEqual({});
+    const updated = await post("update", { case_id, expected_revision: 2, metadata_patch: { flag: true } });
+    expect((await updated.json()).metadata).toEqual({ flag: true });
     expect((await post("update", patch)).status).toBe(409);
     expect(await (await post("list", { metadata_filter: metadata })).json()).toMatchObject({ cases: [] });
   });

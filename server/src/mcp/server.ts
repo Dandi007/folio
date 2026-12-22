@@ -83,7 +83,7 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
   },
   {
     name: "folio_update_case",
-    description: "Update Case or Memory Card metadata (title, description, pinned, archived, tags) with optimistic revision CAS.",
+    description: "Update Case or Memory Card by revision. Prefer metadata_patch for partial edits. metadata replaces the entire custom object.",
     inputSchema: {
       type: "object",
       properties: {
@@ -92,6 +92,7 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
         title: { type: "string" },
         description: { type: "string" },
         pinned: { type: "boolean" },
+        metadata_patch: { type: "object", additionalProperties: true, description: "Merge nested fields, delete keys with null, replace arrays." },
         metadata: { type: "object", additionalProperties: true },
         archived: { type: "boolean" },
         tags: { type: "array", items: { type: "string" } },
