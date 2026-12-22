@@ -15,6 +15,7 @@ const READ_TOOL_DEFINITIONS: Tool[] = [
         prefix: { type: "string" },
         kind: { type: "string", enum: ["case", "memory", "all"] },
         pinned: { type: "boolean" },
+        metadata_filter: { type: "object", additionalProperties: true },
         updated_since: { type: "string" },
         tag: { type: "string" },
         include_archived: { type: "boolean" },
@@ -72,6 +73,7 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
         kind: { type: "string", enum: ["case", "memory"] },
         description: { type: "string" },
         pinned: { type: "boolean" },
+        metadata: { type: "object", additionalProperties: true },
         index_body: { type: "string" },
         tags: { type: "array", items: { type: "string" } },
       },
@@ -90,6 +92,7 @@ const WRITE_TOOL_DEFINITIONS: Tool[] = [
         title: { type: "string" },
         description: { type: "string" },
         pinned: { type: "boolean" },
+        metadata: { type: "object", additionalProperties: true },
         archived: { type: "boolean" },
         tags: { type: "array", items: { type: "string" } },
       },
@@ -226,10 +229,8 @@ const ALL_TOOL_SCHEMAS = new Map(
 );
 
 function validateArgsAgainstSchema(toolName: string, rawArgs: unknown): Record<string, unknown> {
-  if (rawArgs === undefined || rawArgs === null) {
-    return {};
-  }
-  if (typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
+  if (rawArgs === undefined) rawArgs = {};
+  if (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
     throw new FolioError("INVALID_INPUT", "Tool arguments must be a JSON object");
   }
   const args = rawArgs as Record<string, unknown>;
@@ -255,7 +256,9 @@ function validateArgsAgainstSchema(toolName: string, rawArgs: unknown): Record<s
     if (val === undefined) continue;
     const prop = props[key];
     if (!prop || !prop.type) continue;
-    if (prop.type === "string" && typeof val !== "string") {
+    if (prop.type === "object" && (val === null || typeof val !== "object" || Array.isArray(val))) {
+      throw new FolioError("INVALID_INPUT", `Argument '${key}' must be a JSON object`);
+    } else if (prop.type === "string" && typeof val !== "string") {
       throw new FolioError("INVALID_INPUT", `Argument '${key}' must be a string`);
     } else if (prop.type === "boolean" && typeof val !== "boolean") {
       throw new FolioError("INVALID_INPUT", `Argument '${key}' must be a boolean`);
@@ -304,40 +307,44 @@ export function createFolioMcpServer(service: FolioService, actor: ActorContext)
     const name = req.params.name;
 
     try {
-      if (WRITE_TOOL_NAMES.has(name) && actor.scope !== "write") {
-        throw new FolioError("FORBIDDEN", `Read-only credential cannot invoke '${name}'`);
-      }
-
-      const args = validateArgsAgainstSchema(name, req.params.arguments);
-
-      switch (name) {
-        case "folio_list":
-          return okResult(await service.list(actor, args as Parameters<FolioService["list"]>[1]));
-        case "folio_search":
-          return okResult(await service.search(actor, args as Parameters<FolioService["search"]>[1]));
-        case "folio_read":
-          return okResult(await service.read(actor, args as Parameters<FolioService["read"]>[1]));
-        case "folio_create_case":
-          return okResult(await service.createCase(actor, args as Parameters<FolioService["createCase"]>[1]));
-        case "folio_update_case":
-          return okResult(await service.updateCase(actor, args as Parameters<FolioService["updateCase"]>[1]));
-        case "folio_add_golden_order":
-          return okResult(await service.addGoldenOrder(actor, args as Parameters<FolioService["addGoldenOrder"]>[1]));
-        case "folio_append_history":
-          return okResult(await service.appendHistory(actor, args as Parameters<FolioService["appendHistory"]>[1]));
-        case "folio_write_doc":
-          return okResult(await service.writeDoc(actor, args as Parameters<FolioService["writeDoc"]>[1]));
-        case "folio_edit_doc":
-          return okResult(await service.editDoc(actor, args as Parameters<FolioService["editDoc"]>[1]));
-        case "folio_delete_doc":
-          return okResult(await service.deleteDoc(actor, args as Parameters<FolioService["deleteDoc"]>[1]));
-        default:
-          throw new FolioError("INVALID_INPUT", `Unknown tool '${name}'`);
-      }
+      return okResult(await invokeTool(service, actor, name, req.params.arguments));
     } catch (err) {
       return errResult(err);
     }
   });
 
   return server;
+}
+
+export async function invokeTool(service: FolioService, actor: ActorContext, name: string, rawArgs: unknown) {
+  if (WRITE_TOOL_NAMES.has(name) && actor.scope !== "write") {
+    throw new FolioError("FORBIDDEN", `Read-only credential cannot invoke '${name}'`);
+  }
+
+  const args = validateArgsAgainstSchema(name, rawArgs);
+
+  switch (name) {
+    case "folio_list":
+      return service.list(actor, args as Parameters<FolioService["list"]>[1]);
+    case "folio_search":
+      return service.search(actor, args as Parameters<FolioService["search"]>[1]);
+    case "folio_read":
+      return service.read(actor, args as Parameters<FolioService["read"]>[1]);
+    case "folio_create_case":
+      return service.createCase(actor, args as Parameters<FolioService["createCase"]>[1]);
+    case "folio_update_case":
+      return service.updateCase(actor, args as Parameters<FolioService["updateCase"]>[1]);
+    case "folio_add_golden_order":
+      return service.addGoldenOrder(actor, args as Parameters<FolioService["addGoldenOrder"]>[1]);
+    case "folio_append_history":
+      return service.appendHistory(actor, args as Parameters<FolioService["appendHistory"]>[1]);
+    case "folio_write_doc":
+      return service.writeDoc(actor, args as Parameters<FolioService["writeDoc"]>[1]);
+    case "folio_edit_doc":
+      return service.editDoc(actor, args as Parameters<FolioService["editDoc"]>[1]);
+    case "folio_delete_doc":
+      return service.deleteDoc(actor, args as Parameters<FolioService["deleteDoc"]>[1]);
+    default:
+      throw new FolioError("INVALID_INPUT", `Unknown tool '${name}'`);
+  }
 }

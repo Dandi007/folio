@@ -17,6 +17,7 @@
 |---|---|---|
 | `id` | `string` | 唯一不可变标识，推荐格式 `c-<6hex>`（或实现约定前缀） |
 | `title` | `string` | Case 主题，自由文本，非空（≤ 300 字符），不要求唯一 |
+| `metadata` | JSON object | 应用自定义字段，默认 `{}`，使用 Case revision。与 `description`、`pinned`、权限、文件版本相互独立。 |
 | `archived` | `boolean` | 是否归档，默认 `false`（归档后默认列表隐藏；活跃度由 `updated_at` 客观体现） |
 | `tags` | `string[]` | 可选标签列表；服务端自动转为小写并去重 |
 | `revision` | `integer` | Case 元数据版本号，创建为 `1`，每次显式更新元数据 `+1` |

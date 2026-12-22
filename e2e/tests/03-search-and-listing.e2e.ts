@@ -15,6 +15,47 @@ describe("03. Listing, Archiving, Pagination & Multilingual Search (black-box E2
   afterAll(async () => {
     await client?.close();
   });
+  it("discovers same-title cases by metadata before pagination and replaces metadata by CAS", async () => {
+    const title = uniq("identity");
+    const metadata = { app: { role: "agent", group: title } };
+    const create = (role: string) => client.callOk<{id: string}>("folio_create_case", {
+      title, pinned: true, description: "keep", metadata: { app: { role, group: title }, pinned: false },
+    });
+    const first = await create("agent");
+    const second = await create("agent");
+    await create("work");
+    const query = { metadata_filter: metadata, pinned: true, limit: 1 };
+    const page = await client.callOk<{cases: {id: string}[], next_cursor: string}>("folio_list", query);
+    expect(page.cases).toHaveLength(1);
+    expect(page.next_cursor).toBeTruthy();
+    const last = await client.callOk<{cases: {id: string}[], next_cursor: string}>("folio_list", { ...query, cursor: page.next_cursor });
+    expect(last.next_cursor).toBeNull();
+    expect([...page.cases, ...last.cases].map(c => c.id).sort()).toEqual([first.id, second.id].sort());
+    const patch = { case_id: first.id, expected_revision: 1, metadata };
+    expect(await client.callOk("folio_update_case", patch)).toMatchObject({ metadata, pinned: true, description: "keep", revision: 2 });
+    expect((await client.callErr("folio_update_case", patch)).code).toBe("REVISION_CONFLICT");
+    await client.callOk("folio_update_case", { case_id: first.id, expected_revision: 2, title: "changed" });
+    expect(await client.callOk("folio_list", { case_id: first.id })).toMatchObject({ case: { metadata } });
+    expect((await client.callErr("folio_create_case", {title, metadata: []})).code).toBe("INVALID_INPUT");
+  });
+
+  if (getEnv().transport === "http") it("shares Case APIs across HTTP and MCP with tenant and scope checks", async () => {
+    const { baseUrl, tokenAWrite, tokenARead, tokenBWrite } = getEnv();
+    const post = (op: string, body: object, token = tokenAWrite) => fetch(baseUrl + "/v1/cases/" + op, {
+      method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const metadata = { key: uniq("http") };
+    const response = await post("create", { title: "HTTP", metadata });
+    expect(response.status).toBe(200);
+    const { id: case_id } = await response.json();
+    expect(await client.callOk("folio_list", { case_id })).toMatchObject({ case: { metadata } });
+    expect(await (await post("list", { metadata_filter: metadata }, tokenBWrite)).json()).toMatchObject({ cases: [] });
+    const patch = { case_id, expected_revision: 1, metadata: {} };
+    expect((await post("update", patch, tokenARead)).status).toBe(403);
+    expect(await (await post("update", patch)).json()).toMatchObject({ metadata: {}, revision: 2 });
+    expect((await post("update", patch)).status).toBe(409);
+    expect(await (await post("list", { metadata_filter: metadata })).json()).toMatchObject({ cases: [] });
+  });
 
   it("sorts Cases by updated_at desc, filters archived/tag/updated_since, paginates cleanly, and enforces INV-4", async () => {
     const batchTag = uniq("batch").toLowerCase();

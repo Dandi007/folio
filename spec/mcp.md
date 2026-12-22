@@ -9,10 +9,18 @@
 
 ## 1. 工具清单（共 10 个；启用鉴权扩展时只读凭据仅暴露前 3 个）
 
+### Case 自定义 Metadata
+
+`folio_create_case`、`folio_update_case` 可传 JSON 对象 `metadata`。更新时通过 `expected_revision` 校验后整体替换，省略保留原值，传 `{}` 清空。创建、更新和 `folio_list` 两种模式均返回该字段，旧数据默认 `{}`。
+
+列举集合时，`metadata_filter` 按 JSON 包含关系匹配，例如 `{"app":{"role":"editor"}}`。空对象匹配全部。服务端先按可见范围、归档、标签、`pinned` 和 Metadata 联合筛选，再按游标分页。与 `case_id` 同传报错。
+
+HTTP 客户端将相同参数 POST 到 `/v1/cases/create`、`/v1/cases/update` 或 `/v1/cases/list`，直接接收结果对象。鉴权与权限检查同 MCP。
+
 ### 1.1 读与发现（3 个，只读安全）
 
 1. **`folio_list`**
-   - 入参：`case_id?`、`prefix?`（仅在传入 `case_id` 时有效，字面量相对路径前缀过滤）、`updated_since?`（ISO 8601 时间下限）、`tag?`、`include_archived?`（默认 `false`）、`limit?`、`cursor?`
+   - 入参：`case_id?`、`prefix?`（仅在传入 `case_id` 时有效，字面量相对路径前缀过滤）、`updated_since?`（ISO 8601 时间下限）、`tag?`、`include_archived?`（默认 `false`）、`limit?`、`cursor?`、`kind?`、`pinned?`、`metadata_filter?`
    - 行为：未传 `case_id` 时按 `updated_at` 倒序列出未归档 Case（返回轻量元数据）；传 `case_id` 时一次返回该 Case 的完整元数据以及全部（或匹配 `prefix` 的）平铺文件清单（含 `filename`、`content_kind`、`mime_type`、`sha256`、`revision`、`lines`、`bytes`、`updated_at`）。
 2. **`folio_search`**
    - 入参：`q`（必填）、`case_id?`、`include_archived?`（默认 `false`）、`limit?`
@@ -24,10 +32,10 @@
 ### 1.2 Case 元数据管理（2 个）
 
 4. **`folio_create_case`**
-   - 入参：`title`（必填）、`index_body?`（可选初始 `index.md` 正文；省略时生成极简默认骨架）、`tags?`
+   - 入参：`title`（必填）、`index_body?`（可选初始 `index.md` 正文；省略时生成极简默认骨架）、`tags?`、`description?`、`pinned?`、`metadata?`
    - 行为：创建 Case（`revision=1`），同步生成 `index.md`（`revision=1`）及空的只追加 `golden-order.md`、`history.md`。
 5. **`folio_update_case`**
-   - 入参：`case_id`（必填）、`expected_revision`（必填，Case 元数据版本）、`title?`、`archived?`、`tags?`
+   - 入参：`case_id`（必填）、`expected_revision`（必填，Case 元数据版本）、`title?`、`archived?`、`tags?`、`description?`、`pinned?`、`metadata?`
    - 行为：显式修改 Case 级元数据或归档状态，与文件正文版本完全解耦；回执返回最新 Case `revision` 与 `updated_at`。
 
 ### 1.3 只追加底账写入（2 个）

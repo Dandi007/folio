@@ -9,10 +9,18 @@
 
 ## 1. Tool Surface (10 tools total; read-only credentials expose only the first 3 when Auth is enabled)
 
+### Case Metadata
+
+`folio_create_case` and `folio_update_case` accept an optional JSON object `metadata`. With `expected_revision`, updates replace the entire object. Omit it to preserve the value or pass `{}` to clear it. Creation, updates and both `folio_list` modes return it. Existing entries default to `{}`.
+
+For collection listing, `metadata_filter` uses JSON containment, e.g. `{"app":{"role":"editor"}}`. An empty filter matches all. The server combines this with `pinned`, tag, archive and visibility filters before cursor pagination. Supplying it alongside `case_id` is invalid.
+
+HTTP clients POST the same arguments to `/v1/cases/create`, `/v1/cases/update` or `/v1/cases/list`. Responses contain the result directly, without an MCP envelope. The same authentication and scope checks apply.
+
 ### 1.1 Read & Discover (3 tools, read-only safe)
 
 1. **`folio_list`**
-   - Input: `case_id?`, `prefix?` (only valid with `case_id`; literal relative path prefix filter), `updated_since?` (ISO 8601 lower bound), `tag?`, `include_archived?` (default `false`), `limit?`, `cursor?`
+   - Input: `case_id?`, `prefix?` (only valid with `case_id`; literal relative path prefix filter), `updated_since?` (ISO 8601 lower bound), `tag?`, `include_archived?` (default `false`), `limit?`, `cursor?`, `kind?`, `pinned?`, `metadata_filter?`
    - Behavior: Without `case_id`, lists non-archived Cases sorted by `updated_at` descending (lightweight metadata only). With `case_id`, returns that Case's metadata alongside all (or `prefix`-matching) files in one shot (`filename`, `content_kind`, `mime_type`, `sha256`, `revision`, `lines`, `bytes`, `updated_at`).
 2. **`folio_search`**
    - Input: `q` (required), `case_id?`, `include_archived?` (default `false`), `limit?`
@@ -24,10 +32,10 @@
 ### 1.2 Case Metadata (2 tools)
 
 4. **`folio_create_case`**
-   - Input: `title` (required), `index_body?` (optional initial `index.md` body; minimal default scaffold generated if omitted), `tags?`
+   - Input: `title` (required), `index_body?` (optional initial `index.md` body; minimal default scaffold generated if omitted), `tags?`, `description?`, `pinned?`, `metadata?`
    - Behavior: Creates a Case (`revision=1`) along with `index.md` (`revision=1`) and empty append-only `golden-order.md` and `history.md`.
 5. **`folio_update_case`**
-   - Input: `case_id` (required), `expected_revision` (required, Case metadata revision), `title?`, `archived?`, `tags?`
+   - Input: `case_id` (required), `expected_revision` (required, Case metadata revision), `title?`, `archived?`, `tags?`, `description?`, `pinned?`, `metadata?`
    - Behavior: Explicitly updates Case-level metadata or archive state, fully decoupled from file revisions. Returns updated Case `revision` and `updated_at`.
 
 ### 1.3 Append-Only Ledgers (2 tools)

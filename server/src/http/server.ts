@@ -2,12 +2,17 @@ import { createServer, type IncomingMessage, type Server as HttpServer, type Ser
 import { VellumError } from "@dandi007/vellum";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { TokenAuth } from "../auth.js";
-import { createFolioMcpServer } from "../mcp/server.js";
+import { createFolioMcpServer, invokeTool } from "../mcp/server.js";
 import type { FolioService } from "../service.js";
 import { FolioError, type ActorContext, type FolioErrorCode } from "../types.js";
 import { DEFAULT_MAX_BINARY_BYTES } from "../validation.js";
 
 const MAX_HTTP_BODY_BYTES = Number(process.env.FOLIO_MAX_HTTP_BODY_BYTES ?? 4 * 1024 * 1024);
+const CASE_ROUTES = new Map([
+  ["/v1/cases/create", "folio_create_case"],
+  ["/v1/cases/list", "folio_list"],
+  ["/v1/cases/update", "folio_update_case"],
+]);
 const CASE_FILE_ROUTE_RE = /^\/v1\/cases\/([^/]+)\/files\/(.+)$/;
 
 function sendJson(res: ServerResponse, status: number, payload: Record<string, unknown>, extraHeaders?: Record<string, string>): void {
@@ -175,8 +180,9 @@ export function createFolioHttpServer(opts: HttpServerOptions): HttpServer {
 
       const isMemoryIndexJson = rawPathname === "/v1/memory/index";
       const isMemoryIndexMd = rawPathname === "/v1/memory/index.md";
+      const caseTool = CASE_ROUTES.get(rawPathname);
       const isCaseFileRoute = CASE_FILE_ROUTE_RE.test(rawPathname);
-      if (rawPathname !== "/mcp" && !isMemoryIndexJson && !isMemoryIndexMd && !isCaseFileRoute) {
+      if (rawPathname !== "/mcp" && !isMemoryIndexJson && !isMemoryIndexMd && !isCaseFileRoute && !caseTool) {
         sendJson(res, 404, { error: "NOT_FOUND", message: "Route not found" });
         return;
       }
@@ -192,6 +198,20 @@ export function createFolioHttpServer(opts: HttpServerOptions): HttpServer {
         actor = resolved;
       } else {
         actor = fallbackActor;
+      }
+
+      if (caseTool) {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { error: "METHOD_NOT_ALLOWED", message: "Use POST" }, { allow: "POST" });
+          return;
+        }
+        const body = await readJsonBody(req);
+        if (!body.ok) {
+          sendJson(res, body.status, { code: "INVALID_INPUT", message: body.message });
+          return;
+        }
+        sendJson(res, 200, await invokeTool(opts.service, actor, caseTool, body.value));
+        return;
       }
 
       if (isMemoryIndexJson || isMemoryIndexMd) {

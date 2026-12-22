@@ -87,6 +87,7 @@ function toCaseDto(entry: EntryRecord) {
     title: entry.title,
     description,
     pinned,
+    metadata: entry.meta?.["metadata"] ?? {},
     archived: entry.archived,
     tags: entry.tags,
     revision: entry.revision,
@@ -165,6 +166,7 @@ export class FolioService {
       prefix?: string;
       kind?: CaseKindFilter;
       pinned?: boolean;
+      metadata_filter?: Record<string, unknown>;
       updated_since?: string;
       tag?: string;
       include_archived?: boolean;
@@ -175,6 +177,9 @@ export class FolioService {
     if (params.case_id !== undefined) {
       if (typeof params.case_id !== "string" || params.case_id.length === 0) {
         throw new FolioError("INVALID_INPUT", "case_id must be a non-empty string");
+      }
+      if (params.metadata_filter !== undefined) {
+        throw new FolioError("INVALID_INPUT", "metadata_filter requires collection listing");
       }
       const prefix = params.prefix === undefined ? undefined : validateFilenamePrefix(params.prefix);
       const resolved = await this.resolveCase(actor, params.case_id);
@@ -228,11 +233,15 @@ export class FolioService {
 
     const normalizedTag =
       params.tag === undefined ? undefined : params.tag.trim().toLowerCase() || undefined;
+    const metaFilter = {
+      ...(params.pinned !== undefined ? { pinned: params.pinned } : {}),
+      ...(params.metadata_filter && Object.keys(params.metadata_filter).length ? { metadata: params.metadata_filter } : {}),
+    };
     const filter = {
       includeArchived: Boolean(params.include_archived),
       ...(normalizedTag !== undefined ? { tag: normalizedTag } : {}),
       ...(updatedSince !== undefined ? { updatedSince } : {}),
-      ...(params.pinned !== undefined ? { metaFilter: { pinned: params.pinned } } : {}),
+      ...(Object.keys(metaFilter).length ? { metaFilter } : {}),
       ...(params.cursor !== undefined ? { cursor: params.cursor } : {}),
     };
 
@@ -653,6 +662,7 @@ export class FolioService {
       kind?: CaseKind;
       description?: string;
       pinned?: boolean;
+      metadata?: Record<string, unknown>;
       index_body?: string;
       tags?: string[];
     },
@@ -686,7 +696,7 @@ export class FolioService {
           id,
           title,
           tags,
-          meta: { description, pinned },
+          meta: { description, pinned, metadata: params.metadata ?? {} },
           initialFiles,
         });
         return {
@@ -711,6 +721,7 @@ export class FolioService {
       title?: string;
       description?: string;
       pinned?: boolean;
+      metadata?: Record<string, unknown>;
       archived?: boolean;
       tags?: string[];
     },
@@ -736,6 +747,7 @@ export class FolioService {
     }
 
     const metaMerge: Record<string, unknown> = {};
+    if (params.metadata !== undefined) metaMerge["metadata"] = params.metadata;
     if (nextDescription !== undefined) metaMerge["description"] = nextDescription;
     if (params.pinned !== undefined) metaMerge["pinned"] = params.pinned;
 
@@ -754,6 +766,7 @@ export class FolioService {
         title: dto.title,
         description: dto.description,
         pinned: dto.pinned,
+        metadata: dto.metadata,
         archived: dto.archived,
         tags: dto.tags,
         revision: dto.revision,
