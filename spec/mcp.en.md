@@ -19,6 +19,12 @@ For collection listing, `metadata_filter` uses JSON containment, e.g. `{"app":{"
 
 HTTP clients POST the same arguments to `/v1/cases/create`, `/v1/cases/update` or `/v1/cases/list`. Responses contain the result directly, without an MCP envelope. The same authentication and scope checks apply.
 
+Choose `template` on `folio_create_case`. The MCP schema lists all available names. The defaults are `work` for ordinary Cases and `memory` for `kind="memory"`. Passing `template="memory"` selects the memory namespace. Conflicting kind and template, unknown names and `index_body` without a writable index return `INVALID_INPUT`. Creation metadata overrides template defaults by top-level key. `empty` starts with zero files.
+
+Creation, listing and updates report `template` when known and `fixed_files`. These fields are read-only. Use `metadata_filter` for discovery. See [template definitions](./engine.en.md#templates).
+
+`folio_list(case_id)` returns an optional `rule` per file. `protected` permits text updates only. `append_only` requires the corresponding ledger tool. Those tools reject ordinary files. Without a rule even a root Work filename is an ordinary file. Default reads return `NOT_FOUND` when `index.md` is absent. The cover size warning applies only to protected covers.
+
 ### 1.1 Read & Discover (3 tools, read-only safe)
 
 1. **`folio_list`**
@@ -34,8 +40,8 @@ HTTP clients POST the same arguments to `/v1/cases/create`, `/v1/cases/update` o
 ### 1.2 Case Metadata (2 tools)
 
 4. **`folio_create_case`**
-   - Input: `title` (required), `index_body?` (optional initial `index.md` body; minimal default scaffold generated if omitted), `tags?`, `description?`, `pinned?`, `metadata?`
-   - Behavior: Creates a Case (`revision=1`) along with `index.md` (`revision=1`) and empty append-only `golden-order.md` and `history.md`.
+   - Input: `title` (required), `kind?`, `template?`, `index_body?` (optional initial `index.md` body; minimal default scaffold generated if omitted), `tags?`, `description?`, `pinned?`, `metadata?`
+   - Behavior: By default creates a Work Case (`revision=1`) along with `index.md` (`revision=1`) and empty append-only `golden-order.md` and `history.md`.
 5. **`folio_update_case`**
    - Input: `case_id` (required), `expected_revision` (required, Case metadata revision), `title?`, `archived?`, `tags?`, `description?`, `pinned?`, `metadata?`, `metadata_patch?`
    - Behavior: Explicitly updates Case-level metadata or archive state, fully decoupled from file revisions. Returns updated Case `revision` and `updated_at`.
@@ -52,13 +58,13 @@ HTTP clients POST the same arguments to `/v1/cases/create`, `/v1/cases/update` o
 ### 1.4 Uniform File Write & Edit (3 tools, covering `index.md` and all free docs)
 
 8. **`folio_write_doc`**
-   - Input: `case_id` (required), `filename` (required, valid relative path; root `"golden-order.md"` and `"history.md"` forbidden), `body` (required), `expected_revision?` (omit when creating a new free doc; required when overwriting an existing file or `index.md`)
-   - Behavior: Creates a text free doc or replaces `index.md` / an existing text free doc (overwriting a binary file fails with `CONTENT_KIND_MISMATCH`); writing `index.md` beyond `8 KiB` succeeds with an `INDEX_TOO_LARGE` warning. Returns updated `revision / lines / bytes / updated_at` so follow-up edits require no re-read.
+   - Input: `case_id` (required), `filename` (required, valid relative path; append-only files forbidden), `body` (required), `expected_revision?` (omit when creating a new free doc; required when overwriting an existing file or `index.md`)
+   - Behavior: Creates a text free doc or replaces `index.md` / an existing text free doc (overwriting a binary file fails with `CONTENT_KIND_MISMATCH`); writing protected `index.md` beyond `8 KiB` succeeds with an `INDEX_TOO_LARGE` warning. Returns updated `revision / lines / bytes / updated_at` so follow-up edits require no re-read.
 9. **`folio_edit_doc`**
-   - Input: `case_id` (required), `filename` (required, valid relative path; root `"golden-order.md"` and `"history.md"` forbidden), `expected_revision` (required), `edits` (`[{old, new}]`, required, exact targeted replacements)
+   - Input: `case_id` (required), `filename` (required, valid relative path; append-only files forbidden), `expected_revision` (required), `edits` (`[{old, new}]`, required, exact targeted replacements)
    - Behavior: Targeted in-place edits matching native LLM `Edit` ergonomics (rejecting binary files with `BINARY_FILE`) for both `index.md` and free docs (editing `index.md` beyond `8 KiB` emits `INDEX_TOO_LARGE`). Returns updated `revision / lines / bytes / updated_at`; on ambiguous matches, returns matching line numbers directly.
 10. **`folio_delete_doc`**
-    - Input: `case_id` (required), `filename` (required, valid relative path; root first-class files `"index.md"`, `"golden-order.md"`, `"history.md"` forbidden), `expected_revision` (required)
+    - Input: `case_id` (required), `filename` (required, valid relative path; protected and append-only files forbidden), `expected_revision` (required)
     - Behavior: Deletes a text or binary free doc (hides it from default listings while preserving prior snapshots readable via `at_revision`).
 
 ### 1.5 Streaming HTTP Binary Endpoints (Bearer Auth)
@@ -73,7 +79,8 @@ HTTP clients POST the same arguments to `/v1/cases/create`, `/v1/cases/update` o
 
 The server injects a concise prompt in MCP `initialize` `instructions` (noting read-only mode when applicable), reminding connected agents to:
 
-- Read the one-page `index.md` first via `folio_read(case_id)` before selectively reading free docs;
+- For an unfamiliar Case, call `folio_list(case_id)` first. Read existing files by name. An empty file list is valid. Apply the Work workflow below only to Work Cases with protected cover and append-only ledgers. Never create a missing cover or ledger implicitly.
+- For Work Cases, read the one-page `index.md` first via `folio_read(case_id)` before selectively reading free docs;
 - Distill and align human intent before calling `folio_add_golden_order`;
 - On milestones or handoffs, log progress to `history.md`, update authoritative free docs, and refresh `index.md` to final state.
 
@@ -87,8 +94,8 @@ Business errors return standard MCP tool errors (`isError: true`) with a structu
 |---|---|---|
 | `NOT_FOUND` | Case, file, or `at_revision` does not exist | Verify `case_id` or `filename` via `folio_list` |
 | `REVISION_CONFLICT` | `expected_revision` does not match current revision | Re-read via `folio_read` (or `folio_list(case_id)` for Case metadata), merge concurrent changes, and retry |
-| `APPEND_ONLY` | Attempting `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` on `golden-order.md` or `history.md` | Use `folio_add_golden_order` or `folio_append_history` instead |
-| `PROTECTED_FILE` | Attempting `folio_delete_doc` on `index.md` | `index.md` cannot be deleted; update it with `folio_write_doc` or `folio_edit_doc` |
+| `APPEND_ONLY` | Attempting `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` on Work ledgers `golden-order.md` or `history.md` | Use `folio_add_golden_order` or `folio_append_history` instead |
+| `PROTECTED_FILE` | Attempting `folio_delete_doc` on protected `index.md` | A protected cover cannot be deleted; update it with `folio_write_doc` or `folio_edit_doc` |
 | `SUPERSEDES_NOT_FOUND` | `supersedes` in `folio_add_golden_order` references a nonexistent `#n` | Read `golden-order.md` to confirm existing entry numbers |
 | `EDIT_NOT_FOUND` / `EDIT_AMBIGUOUS` | `edits[].old` matched zero or multiple locations (`EDIT_AMBIGUOUS` includes matching line numbers) | Add surrounding context lines using the returned line numbers—no full re-read needed |
 | `BINARY_FILE` / `CONTENT_KIND_MISMATCH` | Text edit/overwrite on a binary file, or binary write onto an existing text file | Use HTTP `/v1/cases/:case_id/files/<path>` or `folio-cli asset` for binaries; delete and recreate to switch content kind |
@@ -102,8 +109,8 @@ Business errors return standard MCP tool errors (`isError: true`) with a structu
 
 ### 4.1 Core Required Checks (6 items, all implementations)
 
-1. **Case Scaffold & Independent Metadata**: `folio_create_case` creates a `revision=1` Case plus `index.md`, `golden-order.md`, and `history.md`; `tags` are lowercased and deduplicated; `folio_update_case` increments Case `revision` without altering `index.md`'s revision.
-2. **First-Class Protection & `index.md` Guardrail**: `index.md` supports `folio_write_doc` / `folio_edit_doc`, succeeds above `8 KiB` with `INDEX_TOO_LARGE`, and rejects `folio_delete_doc` with `PROTECTED_FILE`; `folio_add_golden_order` auto-numbers `#1`, `#2` and validates `supersedes`; `folio_append_history` auto-numbers `#1`, `#2`; `write / edit / delete` on either ledger returns `APPEND_ONLY`.
+1. **Work Case Scaffold & Independent Metadata**: `folio_create_case` creates a `revision=1` Case plus `index.md`, `golden-order.md`, and `history.md`; `tags` are lowercased and deduplicated; `folio_update_case` increments Case `revision` without altering `index.md`'s revision.
+2. **Work Case First-Class Protection & `index.md` Guardrail**: `index.md` supports `folio_write_doc` / `folio_edit_doc`, succeeds above `8 KiB` with `INDEX_TOO_LARGE`, and rejects `folio_delete_doc` with `PROTECTED_FILE`; `folio_add_golden_order` auto-numbers `#1`, `#2` and validates `supersedes`; `folio_append_history` auto-numbers `#1`, `#2`; `write / edit / delete` on either ledger returns `APPEND_ONLY`.
 3. **Virtual Relative Paths & Chained No-Reread Edits**: Root and S3-style relative paths (e.g., `survey.md`, `phase4/notes.md`) succeed while traversal or malformed paths (`../escape.md`, `/abs.md`, `a//b.md`) fail with `INVALID_INPUT`; after `folio_write_doc`, two chained `folio_edit_doc` calls using the returned `revision` succeed without re-reading; `EDIT_AMBIGUOUS` returns matching line numbers.
 4. **Concurrency CAS & Snapshots**: Stale `expected_revision` (on Case metadata or any file) returns `REVISION_CONFLICT`; `folio_read(at_revision=1)` returns the prior snapshot; deleting a free doc hides it from `folio_list` while earlier snapshots remain readable via `at_revision`.
 5. **Explicit Archive & Recency Sorting**: Writing or appending files inside an `archived: true` Case refreshes `updated_at` without clearing `archived: true`; `folio_list` hides archived Cases by default, sorts by `updated_at` descending, and supports `updated_since` and `tag`. Verify discovery before pagination, sibling preservation, null deletion, array replacement and stale revision rejection over HTTP and MCP.

@@ -24,6 +24,7 @@ export interface ConnectOptions {
   transport?: TransportMode;
   token?: string;
   stdioDbPath?: string;
+  templatesPath?: string;
   clientName?: string;
 }
 
@@ -77,7 +78,7 @@ export class FolioTestClient {
       transport = new StdioClientTransport({
         command: "node",
         args: [env.stdioBin, "--stdio", "--db", opts.stdioDbPath],
-        env: { ...process.env, NODE_ENV: "test" } as Record<string, string>,
+        env: { ...process.env, ...(opts.templatesPath ? { FOLIO_TEMPLATES_FILE: opts.templatesPath } : {}), NODE_ENV: "test" } as Record<string, string>,
       });
     }
 

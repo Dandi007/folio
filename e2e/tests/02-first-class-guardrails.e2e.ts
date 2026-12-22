@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getEnv, makeTempDbPath, uniq } from "./helpers/env.js";
 import { FolioTestClient, type FolioWarning } from "./helpers/mcp-client.js";
@@ -12,6 +14,141 @@ describe("02. First-Class Citizens & Input Guardrails (black-box E2E)", () => {
 
   afterAll(async () => {
     await client?.close();
+  });
+  if (stdioDb) it("rejects reserved names, unrestricted fixed files and invalid paths at startup", () => {
+    const templatesPath = makeTempDbPath("invalid-templates-");
+    for (const definitions of [
+      { memory: { files: {} } },
+      { bad: { fixed_files: true, files: { "a.md": {} } } },
+      { bad: { files: { "../outside.md": {} } } },
+      { bad: { files: { "notes.md": { rule: "append_only" } } } },
+    ]) {
+      writeFileSync(templatesPath, JSON.stringify(definitions));
+      const result = spawnSync(process.execPath, [getEnv().stdioBin, "--stdio", "--db", ":memory:"], {
+        env: { ...process.env, FOLIO_TEMPLATES_FILE: templatesPath }, encoding: "utf8", timeout: 5000,
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/Invalid template|reserved template|filename path segments/);
+    }
+  });
+
+  if (!stdioDb) it("enforces the Memory inventory on binary writes created through HTTP", async () => {
+    const { baseUrl, tokenAWrite } = getEnv();
+    const headers = { authorization: "Bearer " + tokenAWrite, "content-type": "application/json" };
+    const created = await fetch(baseUrl + "/v1/cases/create", {
+      headers, method: "POST", body: JSON.stringify({ template: "memory", title: uniq("memory-http") }),
+    });
+    expect(created.status).toBe(200);
+    const { id } = await created.json();
+    for (const [name, code] of [["extra.bin", "INVALID_INPUT"], ["index.md", "PROTECTED_FILE"]]) {
+      const result = await fetch(baseUrl + "/v1/cases/" + id + "/files/" + name, {
+        method: "PUT", headers, body: new Uint8Array([42]),
+      });
+      expect(await result.json()).toMatchObject({ code });
+    }
+  });
+
+
+  if (stdioDb) it("snapshots custom JSON templates independently of later edits and removal", async () => {
+    const db = makeTempDbPath("custom-");
+    const templatesPath = db + ".json";
+    const connect = () => FolioTestClient.connect({ stdioDbPath: db, templatesPath });
+    const args = { title: "Project", template: "project" };
+    writeFileSync(templatesPath, JSON.stringify({ project: {
+      metadata: { category: "project" }, fixed_files: true,
+      files: { "notes/main.md": { body: "# {{title}}", rule: "protected" } },
+    } }));
+    const first = await connect();
+    let case_id: string;
+    try {
+      const entry = await first.callOk<{ id: string }>("folio_create_case", args);
+      expect(entry).toMatchObject({ metadata: { category: "project" } });
+      case_id = entry.id;
+    } finally { await first.close(); }
+    writeFileSync(templatesPath, JSON.stringify({ project: { files: {} } }));
+    const second = await connect();
+    try {
+      const next = await second.callOk<{ id: string }>("folio_create_case", args);
+      await second.callOk("folio_write_doc", { case_id: next.id, filename: "extra.md", body: "ok" });
+      expect((await second.callErr("folio_write_doc", { case_id, filename: "extra.md", body: "x" })).code).toBe("INVALID_INPUT");
+    } finally { await second.close(); }
+    writeFileSync(templatesPath, "{}");
+    const third = await connect();
+    try {
+      const filename = "notes/main.md";
+      expect((await third.callErr("folio_create_case", args)).code).toBe("INVALID_INPUT");
+      expect((await third.callOk<{ body: string }>("folio_read", { case_id, filename })).body).toContain("# Project");
+      expect((await third.callErr("folio_delete_doc", { case_id, filename, expected_revision: 1 })).code).toBe("PROTECTED_FILE");
+    } finally { await third.close(); }
+  });
+
+  it("creates named templates with independent files and discoverable defaults", async () => {
+    for (const template of ["agent", "user", "workspace"]) {
+      const title = uniq(template);
+      const metadata = { owner: title };
+      const args = { title, template, metadata };
+      const { id: case_id } = await client.callOk<{ id: string }>("folio_create_case", args);
+      const other = await client.callOk<{ id: string }>("folio_create_case", args);
+      expect(await client.callOk("folio_list", { metadata_filter: { role: template, owner: title } }))
+        .toMatchObject({ cases: expect.arrayContaining([expect.objectContaining({ id: case_id, template })]) });
+      const filename = "AGENTS.md";
+      await client.callOk("folio_write_doc", { case_id, filename, expected_revision: 1, body: "changed" });
+      const original = await client.callOk<{ body: string }>("folio_read", { case_id: other.id, filename });
+      expect(original.body).toContain(title);
+      expect(original.body).not.toContain("changed");
+      await client.callOk("folio_write_doc", { case_id, filename: "history.md", body: "ordinary" });
+      expect((await client.callErr("folio_read", { case_id })).code).toBe("NOT_FOUND");
+    }
+    expect((await client.callErr("folio_create_case", { title: "bad", template: "agent", index_body: "ignored" })).code).toBe("INVALID_INPUT");
+  });
+
+  it("creates Memory via template and preserves fixed files across metadata edits", async () => {
+    const card = await client.callOk<{ id: string }>("folio_create_case", { title: uniq("card"), template: "memory", index_body: "fact" });
+    expect(card).toMatchObject({ kind: "memory", template: "memory" });
+    const case_id = card.id;
+    await client.callOk("folio_update_case", { case_id, expected_revision: 1, metadata_patch: { fixed_files: false, role: "agent" } });
+    expect(await client.callOk("folio_list", { case_id })).toMatchObject({
+      files: [{ filename: "index.md", rule: "protected" }], case: { fixed_files: true },
+    });
+    expect((await client.callErr("folio_write_doc", { case_id, filename: "extra.md", body: "x" })).code).toBe("INVALID_INPUT");
+    expect((await client.callErr("folio_delete_doc", { case_id, filename: "index.md", expected_revision: 1 })).code).toBe("PROTECTED_FILE");
+    expect((await client.callErr("folio_create_case", { title: "bad", kind: "case", template: "memory" })).code).toBe("INVALID_INPUT");
+  });
+
+  it("keeps empty Cases independent from Work guards and application metadata", async () => {
+    const title = uniq("empty");
+    const { id: case_id } = await client.callOk<{ id: string }>("folio_create_case", { title, template: "empty" });
+    expect(await client.callOk("folio_list", { case_id })).toMatchObject({ files: [] });
+    expect((await client.callErr("folio_read", { case_id })).code).toBe("NOT_FOUND");
+    await client.callOk("folio_update_case", { case_id, expected_revision: 1, metadata: { template: "work" } });
+    for (const filename of ["index.md", "history.md", "golden-order.md"]) {
+      const args = { case_id, filename };
+      await client.callOk("folio_write_doc", { ...args, body: "ordinary" });
+      await client.callOk("folio_edit_doc", { ...args, expected_revision: 1, edits: [{ old: "ordinary", new: "updated" }] });
+      if (filename === "history.md") {
+        expect((await client.callErr("folio_append_history", { case_id, title, body: "blocked" })).code).toBe("INVALID_INPUT");
+      }
+      await client.callOk("folio_delete_doc", { ...args, expected_revision: 2 });
+    }
+    expect(await client.callOk("folio_list", { case_id })).toMatchObject({ files: [] });
+    for (const args of [{ template: "empty", index_body: "x" }, { template: "unknown" }, { kind: "memory", template: "empty" }]) {
+      expect((await client.callErr("folio_create_case", { title, ...args })).code).toBe("INVALID_INPUT");
+    }
+    const work = await client.callOk<{ id: string }>("folio_create_case", { title, template: "work" });
+    await client.callOk("folio_update_case", { case_id: work.id, expected_revision: 1, metadata: { file_rules: {}, template: "empty" } });
+    expect((await client.callErr("folio_delete_doc", { case_id: work.id, filename: "index.md", expected_revision: 1 })).code).toBe("PROTECTED_FILE");
+    expect((await client.callErr("folio_write_doc", { case_id: work.id, filename: "history.md", body: "x" })).code).toBe("APPEND_ONLY");
+  });
+
+  if (getEnv().transport === "http") it("allows binary files with Work names in empty Cases", async () => {
+    const { id } = await client.callOk<{ id: string }>("folio_create_case", { title: uniq("binary"), template: "empty" });
+    const { baseUrl, tokenAWrite } = getEnv();
+    for (const filename of ["index.md", "golden-order.md"]) {
+      const url = baseUrl + "/v1/cases/" + id + "/files/" + filename;
+      const headers = { authorization: "Bearer " + tokenAWrite };
+      expect((await fetch(url, { method: "PUT", headers, body: new Uint8Array([1]) })).status).toBe(200);
+      expect((await fetch(url + "?expected_revision=1", { method: "DELETE", headers })).status).toBe(200);
+    }
   });
 
   it("protects index.md from deletion and enforces exact 8 KiB UTF-8 soft warning boundary", async () => {

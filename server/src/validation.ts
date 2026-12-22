@@ -3,7 +3,6 @@ import { FolioError, type CaseKind, type CaseKindFilter, type EditOp, type Folio
 export const INDEX_FILENAME = "index.md";
 export const GOLDEN_ORDER_FILENAME = "golden-order.md";
 export const HISTORY_FILENAME = "history.md";
-export const APPEND_ONLY_FILES = new Set<string>([GOLDEN_ORDER_FILENAME, HISTORY_FILENAME]);
 
 export const INDEX_WARN_BYTES = 8192;
 export const DEFAULT_MAX_FILE_BYTES = Number(process.env.FOLIO_MAX_FILE_BYTES ?? 1024 * 1024);
@@ -39,12 +38,6 @@ export function validateTitle(title: unknown): string {
     throw new FolioError("INVALID_INPUT", "title must be at most 300 characters");
   }
   return title;
-}
-
-export function validateCaseKind(kind: unknown): CaseKind {
-  if (kind === undefined) return "case";
-  if (kind === "case" || kind === "memory") return kind;
-  throw new FolioError("INVALID_INPUT", "kind must be 'case' or 'memory'");
 }
 
 export function validateCaseKindFilter(kind: unknown, fallback: CaseKindFilter): CaseKindFilter {
@@ -160,20 +153,6 @@ export function checkIndexSizeWarning(filename: string, bytes: number): FolioWar
     ];
   }
   return [];
-}
-
-export function buildDefaultIndex(title: string, kind: CaseKind = "case"): string {
-  const locale = (process.env.FOLIO_DEFAULT_LOCALE ?? "en").toLowerCase();
-  if (kind === "memory") {
-    if (locale === "zh") {
-      return `# ${title}\n\n## Fact\n\n## How to Verify\n\n## References\n`;
-    }
-    return `# ${title}\n\n## Fact\n\n## How to Verify\n\n## References\n`;
-  }
-  if (locale === "zh") {
-    return `# ${title}\n\n## 目标\n\n## 当前状态\n\n## 下一步\n`;
-  }
-  return `# ${title}\n\n## Goal\n\n## Status\n\n## Next\n`;
 }
 
 export function findAllMatches(text: string, needle: string, maxMatches = 20): { lines: number[]; firstIndex: number } {

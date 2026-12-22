@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { migrateTemplates } from "./migrate/templates.js";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -451,6 +452,17 @@ async function main() {
   }
 
   const storage = resolveFolioStorageConfig(argv);
+  if (cmd === "migrate-templates") {
+    if (duplicates.length || positionals.length > 1 || Object.keys(flags).some(k =>
+      !["storage", "db", "pg-url", "pg-schema", "offline", "dry-run", "json"].includes(k))) {
+      throw new Error("Invalid migrate-templates arguments");
+    }
+    if (!dryRunFlag && !parseStrictBoolFlag(flags, "offline")) {
+      throw new Error("Stop writers and specify --offline, or inspect with --dry-run");
+    }
+    console.log(JSON.stringify(await migrateTemplates(storage, dryRunFlag)));
+    return;
+  }
   const blobCfg = resolveFolioBlobConfig(argv);
   const isMigrationCmd = cmd === "migrate-legacy-sqlite" || cmd === "migrate-docstore" || cmd === "migrate-memory";
 
@@ -775,7 +787,7 @@ async function main() {
     }
 
     throw new Error(
-      "Usage: folio-cli <token issue|token revoke|token list|asset put|asset get|gc-blobs|migrate-docstore|migrate-memory|migrate-legacy-sqlite|rebuild-index|case list|case show|case export> [flags]",
+      "Usage: folio-cli <token issue|token revoke|token list|asset put|asset get|gc-blobs|migrate-templates|migrate-docstore|migrate-memory|migrate-legacy-sqlite|rebuild-index|case list|case show|case export> [flags]",
     );
   } finally {
     await vellum.close();

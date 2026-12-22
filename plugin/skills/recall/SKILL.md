@@ -5,6 +5,8 @@ description: "Folio read-only skill: retrieve Memory Cards (m-*), Work Cases (c-
 
 # Folio `recall` (Read-Only Retrieval, Resume & Status Brief)
 
+For an unfamiliar Case, call `folio_list(case_id)` first. Read existing files by name. An empty file list is valid. Apply the Work workflow below only to Work Cases with protected cover and append-only ledgers. Never create a missing cover or ledger implicitly.
+
 Strictly **read-only**. Routes recall queries cleanly without scanning every backend blindly.
 
 - **Resuming a Case, briefing current progress/blockers, or synthesizing multi-round discussions for review**: read [references/report.md](references/report.md) for live verification and output structure.
@@ -25,7 +27,7 @@ Wiki remains independent — do not call Wiki tools unless the user explicitly a
 
 1. **Target first, read selectively**:
    - If an ID (`m-*` or `c-*`) is known, read it directly via `folio_read(case_id=...)`.
-   - Otherwise search first (`folio_search`), then read only relevant hits (for Cases, read `index.md` first and use `start_line`/`end_line` for free docs).
+   - Otherwise search first (`folio_search`), then read only relevant hits (for Work Cases, read `index.md` first and use `start_line`/`end_line` for free docs).
    - Retry with `include_archived: true` for historical or retired records.
 2. **Cite real evidence**:
    - Report exact IDs (`m-*` / `c-*`), filenames, revisions (when relevant), and timestamps actually read.

@@ -37,9 +37,11 @@ There is a crisp boundary here:
 Why **Folio** for the system and **Case** for each unit inside it?
 
 - **Folio** evokes a hardcover folder—restrained, orderly, built to hold the complete archive of one effort.
-- **Case** is the aggregation unit for one effort inside Folio—consisting of minimal case metadata (`title / archived / tags / updated_at`) plus a **collection of files addressed by S3-style relative virtual paths** (no directory entities, with literal `prefix` filtering and optional S3-backed binary assets). `case_id + filename` is the unique coordinate; a Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, inventories, drafts—organized however fits the work).
+- **Case** is the aggregation unit for one effort inside Folio—consisting of minimal case metadata (`title / metadata / archived / tags / updated_at`) plus a **collection of files addressed by S3-style relative virtual paths** (no directory entities, with literal `prefix` filtering and optional S3-backed binary assets). `case_id + filename` is the unique coordinate; a Case holds any number of files, and **the naming and format of ordinary files are completely free** (research, designs, evidence, inventories, drafts—organized however fits the work).
 
-Inside a Case, there are **three and only three root First-Class Citizens** protected by server-side guardrails:
+Templates initialize files, Metadata and rules once. The instance keeps its own rules after a template changes or disappears. `memory` limits the inventory to one protected `index.md`. The `agent`, `user` and `workspace` templates start with an editable `AGENTS.md` and set `metadata.role` to the template name. Applications interpret these fields.
+
+A Case can start with zero files (`template: "empty"`). Omitting `template` chooses the Work scaffold. Its three initial files carry the following rules.
 
 1. **`index.md` (one-page cover)**: the first page you see when opening a Case. Always written as a lean **final-state** overview and directory—goal, current status, next steps, open questions, and file manifest; cannot be deleted, emits a soft warning above `8 KiB`, and shares the exact same `Read / Write / Edit` semantics as free docs.
 2. **`golden-order.md` (the human-intent ledger—named after the Golden Order in *Elden Ring*)**: strictly **append-only**. Records distilled, aligned human intent, constraints, trade-offs, and corrections with original quotes and provenance; never mutated or deleted in place.
@@ -108,7 +110,7 @@ Modern LLMs are deeply trained on `Read (line ranges) / Write / Edit (targeted r
 Rather than stacking artificial abstraction layers, Folio builds directly on two clean objects (`Case` metadata + flat `File` collection) and exposes **10 semantic, LLM-ergonomic MCP tools**:
 
 - **Read & Discover (3)**: `folio_list` (list Cases by recency or list all flat files in a Case), `folio_search` (line-numbered full-text search), and `folio_read` (defaults to `index.md`, with line ranges and `at_revision` snapshots).
-- **Case Metadata (2)**: `folio_create_case` (scaffolds the three first-class files) and `folio_update_case` (manages `title / archived / tags` independently from file revisions).
+- **Case Metadata (2)**: `folio_create_case` (named template, default Work) and `folio_update_case` (manages `title / metadata / archived / tags` independently from file revisions).
 - **Append-Only Ledgers (2)**: instead of a generic `append(any_file)`, Folio exposes dedicated **`folio_add_golden_order`** (auto-numbered `#n` + `supersedes` validation) and **`folio_append_history`** (auto-numbered `#n` process chunks) so both ledgers stay orthogonal and misuse-proof.
 - **Uniform File Operations (3)**: `folio_write_doc`, `folio_edit_doc`, and `folio_delete_doc` cover `index.md` and every free doc uniformly (with `expected_revision` CAS and no-reread receipts; deletion is permitted only on free docs, protecting all three first-class citizens).
 

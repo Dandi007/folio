@@ -1,3 +1,4 @@
+import { scaffold } from "./templates.js";
 import { createHash, randomBytes } from "node:crypto";
 import { VellumError, type EntryRecord, type Vellum } from "@dandi007/vellum";
 import { CASE_NAMESPACE, MEMORY_NAMESPACE } from "./storage.js";
@@ -12,9 +13,7 @@ import {
   type SearchHit,
 } from "./types.js";
 import {
-  APPEND_ONLY_FILES,
   assertNoNul,
-  buildDefaultIndex,
   checkIndexSizeWarning,
   formatEntryDate,
   GOLDEN_ORDER_FILENAME,
@@ -27,7 +26,6 @@ import {
   renderGoldenOrderEntry,
   renderHistoryEntry,
   sliceLineRange,
-  validateCaseKind,
   validateCaseKindFilter,
   validateDescription,
   validateFileBody,
@@ -78,6 +76,39 @@ function encodeDownloadPath(caseId: string, filename: string, atRevision?: numbe
   return atRevision !== undefined ? `${base}?at_revision=${atRevision}` : base;
 }
 
+function snapshot(entry: EntryRecord) {
+  const meta = entry.meta;
+  if (!meta || typeof meta.template !== "string" || typeof meta.fixed_files !== "boolean"
+    || !meta.file_rules || typeof meta.file_rules !== "object" || Array.isArray(meta.file_rules)) {
+    throw new FolioError("STORAGE_UNAVAILABLE", "Missing template snapshot. Run migrate-templates offline.");
+  }
+  return { template: meta.template, fixed_files: meta.fixed_files,
+    rules: meta.file_rules as Record<string, "protected" | "append_only"> };
+}
+
+function fixedFiles(entry: EntryRecord) {
+  return snapshot(entry).fixed_files;
+}
+
+function fileRule(entry: EntryRecord, filename: string) {
+  const { rules } = snapshot(entry);
+  return Object.hasOwn(rules, filename) ? rules[filename] : undefined;
+}
+
+function assertFileOperation(entry: EntryRecord, filename: string, operation: "text" | "binary" | "delete" | "append") {
+  const rule = fileRule(entry, filename);
+  if (operation === "append") {
+    if (rule !== "append_only") throw new FolioError("INVALID_INPUT", `'${filename}' is not a ledger`);
+  } else if (fixedFiles(entry) && !rule) {
+    throw new FolioError("INVALID_INPUT", `This Case has a fixed file list excluding '${filename}'`);
+  } else if (rule === "append_only") {
+    throw new FolioError("APPEND_ONLY", `'${filename}' is append-only; use its dedicated append tool`);
+  } else if (rule === "protected" && operation !== "text") {
+    throw new FolioError("PROTECTED_FILE", `'${filename}' is protected and text-only`);
+  }
+  return rule;
+}
+
 function toCaseDto(entry: EntryRecord) {
   const kind: CaseKind = entry.namespace === MEMORY_NAMESPACE ? "memory" : "case";
   const description = typeof entry.meta?.["description"] === "string" ? entry.meta["description"] : "";
@@ -85,6 +116,8 @@ function toCaseDto(entry: EntryRecord) {
   return {
     id: entry.id,
     kind,
+    template: snapshot(entry).template,
+    fixed_files: fixedFiles(entry),
     title: entry.title,
     description,
     pinned,
@@ -194,6 +227,7 @@ export class FolioService {
             .listFiles(actor, resolved.entry.id, prefix !== undefined ? { prefix } : undefined)
         ).map((f) => ({
           filename: f.filename,
+          rule: fileRule(resolved.entry, f.filename),
           content_kind: f.contentKind,
           mime_type: f.mimeType,
           sha256: f.sha256,
@@ -496,23 +530,12 @@ export class FolioService {
   ) {
     assertWriteScope(actor);
     const filename = validateFilename(params.filename);
-    if (APPEND_ONLY_FILES.has(filename)) {
-      throw new FolioError("APPEND_ONLY", `'${filename}' is append-only and cannot be written as binary`);
-    }
-    if (filename === "index.md") {
-      throw new FolioError("PROTECTED_FILE", "index.md is a text-only first-class citizen and cannot be written as binary");
-    }
 
     const resolved = await this.resolveCase(actor, params.case_id);
     if (!resolved) {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
-    if (resolved.kind === "memory" && filename !== INDEX_FILENAME) {
-      throw new FolioError(
-        "INVALID_INPUT",
-        `Memory card '${resolved.entry.id}' is a single-file record and only allows '${INDEX_FILENAME}'`,
-      );
-    }
+    assertFileOperation(resolved.entry, filename, "binary");
 
     if (params.expected_revision !== undefined) {
       if (!Number.isInteger(params.expected_revision)) {
@@ -664,12 +687,12 @@ export class FolioService {
       description?: string;
       pinned?: boolean;
       metadata?: Record<string, unknown>;
+      template?: string;
       index_body?: string;
       tags?: string[];
     },
   ) {
     assertWriteScope(actor);
-    const kind = validateCaseKind(params.kind);
     const title = validateTitle(params.title);
     const description = validateDescription(params.description);
     if (params.pinned !== undefined && typeof params.pinned !== "boolean") {
@@ -677,18 +700,7 @@ export class FolioService {
     }
     const pinned = Boolean(params.pinned);
     const tags = normalizeTags(params.tags);
-    const rawIndex = params.index_body === undefined ? buildDefaultIndex(title, kind) : params.index_body;
-    const validatedIndex = validateFileBody(rawIndex);
-    const warnings = checkIndexSizeWarning(INDEX_FILENAME, validatedIndex.bytes);
-
-    const initialFiles =
-      kind === "case"
-        ? [
-            { filename: INDEX_FILENAME, body: validatedIndex.body },
-            { filename: GOLDEN_ORDER_FILENAME, body: "" },
-            { filename: HISTORY_FILENAME, body: "" },
-          ]
-        : [{ filename: INDEX_FILENAME, body: validatedIndex.body }];
+    const { kind, initialFiles, policy, warnings, defaults } = scaffold(title, params.kind, params.template, params.index_body);
 
     for (let attempt = 0; attempt < 5; attempt++) {
       const id = generateCaseId(kind);
@@ -697,7 +709,10 @@ export class FolioService {
           id,
           title,
           tags,
-          meta: { description, pinned, metadata: params.metadata ?? {} },
+          meta: {
+            description, pinned, metadata: { ...defaults, ...params.metadata },
+            ...policy,
+          },
           initialFiles,
         });
         return {
@@ -748,6 +763,7 @@ export class FolioService {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
 
+    snapshot(resolved.entry);
     const metaMerge: Record<string, unknown> = {};
     if (params.metadata_patch !== undefined) {
       if (params.metadata !== undefined) {
@@ -777,6 +793,8 @@ export class FolioService {
       return {
         id: dto.id,
         kind: dto.kind,
+        template: dto.template,
+        fixed_files: dto.fixed_files,
         title: dto.title,
         description: dto.description,
         pinned: dto.pinned,
@@ -803,21 +821,13 @@ export class FolioService {
   ) {
     assertWriteScope(actor);
     const filename = validateFilename(params.filename);
-    if (APPEND_ONLY_FILES.has(filename)) {
-      throw new FolioError("APPEND_ONLY", `'${filename}' is append-only; use its dedicated append tool`);
-    }
     const validated = validateFileBody(params.body);
 
     const resolved = await this.resolveCase(actor, params.case_id);
     if (!resolved) {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
-    if (resolved.kind === "memory" && filename !== INDEX_FILENAME) {
-      throw new FolioError(
-        "INVALID_INPUT",
-        `Memory card '${resolved.entry.id}' is a single-file record and only allows '${INDEX_FILENAME}'`,
-      );
-    }
+    const rule = assertFileOperation(resolved.entry, filename, "text");
 
     if (params.expected_revision !== undefined) {
       if (!Number.isInteger(params.expected_revision)) {
@@ -844,7 +854,7 @@ export class FolioService {
         body: validated.body,
         ...(params.expected_revision !== undefined ? { expectedRevision: params.expected_revision } : {}),
       });
-      const warnings: FolioWarning[] = checkIndexSizeWarning(filename, receipt.bytes);
+      const warnings: FolioWarning[] = rule === "protected" ? checkIndexSizeWarning(filename, receipt.bytes) : [];
       return {
         case_id: resolved.entry.id,
         filename,
@@ -871,9 +881,6 @@ export class FolioService {
   ) {
     assertWriteScope(actor);
     const filename = validateFilename(params.filename);
-    if (APPEND_ONLY_FILES.has(filename)) {
-      throw new FolioError("APPEND_ONLY", `'${filename}' is append-only; use its dedicated append tool`);
-    }
     if (!Number.isInteger(params.expected_revision) || params.expected_revision < 1) {
       throw new FolioError("INVALID_INPUT", "expected_revision must be an integer >= 1");
     }
@@ -882,19 +889,14 @@ export class FolioService {
     if (!resolved) {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
-    if (resolved.kind === "memory" && filename !== INDEX_FILENAME) {
-      throw new FolioError(
-        "INVALID_INPUT",
-        `Memory card '${resolved.entry.id}' is a single-file record and only allows '${INDEX_FILENAME}'`,
-      );
-    }
+    const rule = assertFileOperation(resolved.entry, filename, "text");
 
     try {
       const receipt = await this.vellum.entries(resolved.kind).editFile(actor, resolved.entry.id, filename, {
         expectedRevision: params.expected_revision,
         edits: params.edits,
       });
-      const warnings = checkIndexSizeWarning(filename, receipt.bytes);
+      const warnings = rule === "protected" ? checkIndexSizeWarning(filename, receipt.bytes) : [];
       return {
         case_id: resolved.entry.id,
         filename,
@@ -916,12 +918,6 @@ export class FolioService {
   ) {
     assertWriteScope(actor);
     const filename = validateFilename(params.filename);
-    if (APPEND_ONLY_FILES.has(filename)) {
-      throw new FolioError("APPEND_ONLY", `'${filename}' is append-only and cannot be deleted`);
-    }
-    if (filename === "index.md") {
-      throw new FolioError("PROTECTED_FILE", "index.md is a protected first-class citizen and cannot be deleted");
-    }
     if (!Number.isInteger(params.expected_revision) || params.expected_revision < 1) {
       throw new FolioError("INVALID_INPUT", "expected_revision must be an integer >= 1");
     }
@@ -930,12 +926,7 @@ export class FolioService {
     if (!resolved) {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
-    if (resolved.kind === "memory" && filename !== INDEX_FILENAME) {
-      throw new FolioError(
-        "INVALID_INPUT",
-        `Memory card '${resolved.entry.id}' is a single-file record and only allows '${INDEX_FILENAME}'`,
-      );
-    }
+    assertFileOperation(resolved.entry, filename, "delete");
 
     try {
       await this.vellum.entries(resolved.kind).deleteFile(actor, resolved.entry.id, filename, {
@@ -994,16 +985,10 @@ export class FolioService {
     if (!resolved) {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
-    if (resolved.kind === "memory") {
-      throw new FolioError(
-        "INVALID_INPUT",
-        `Memory card '${resolved.entry.id}' is a single-file final-state record and does not support golden-order.md`,
-      );
-    }
-
+    assertFileOperation(resolved.entry, GOLDEN_ORDER_FILENAME, "append");
     let needsHeader = false;
     try {
-      const appended = await this.vellum.entries(CASE_NAMESPACE).appendFile(actor, resolved.entry.id, GOLDEN_ORDER_FILENAME, {
+      const appended = await this.vellum.entries(resolved.kind).appendFile(actor, resolved.entry.id, GOLDEN_ORDER_FILENAME, {
         validate: (currentBody) => {
           needsHeader = currentBody.trim().length === 0;
           if (supersedes) {
@@ -1052,16 +1037,10 @@ export class FolioService {
     if (!resolved) {
       throw new FolioError("NOT_FOUND", `Case '${params.case_id}' not found`);
     }
-    if (resolved.kind === "memory") {
-      throw new FolioError(
-        "INVALID_INPUT",
-        `Memory card '${resolved.entry.id}' is a single-file final-state record and does not support history.md`,
-      );
-    }
-
+    assertFileOperation(resolved.entry, HISTORY_FILENAME, "append");
     let needsHeader = false;
     try {
-      const appended = await this.vellum.entries(CASE_NAMESPACE).appendFile(actor, resolved.entry.id, HISTORY_FILENAME, {
+      const appended = await this.vellum.entries(resolved.kind).appendFile(actor, resolved.entry.id, HISTORY_FILENAME, {
         validate: (currentBody) => {
           needsHeader = currentBody.trim().length === 0;
         },

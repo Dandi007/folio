@@ -16,7 +16,13 @@ Read the full manifesto in **[PHILOSOPHY.en.md](./PHILOSOPHY.en.md)**.
 
 **Folio** is the system; each unit inside it is a **Case**—like a hardcover folder on your desk holding everything about one matter.
 
-Each **Case** consists of **minimal case metadata** (`title / archived / tags / updated_at`) plus a **collection of files addressed by S3-style relative virtual paths** (no directory entities, with literal `prefix` filtering and optional S3-backed binary assets). It can hold any number of files with free naming and formatting, while **three and only three root First-Class Citizens** carry server-side guardrails:
+Each **Case** consists of **minimal case metadata** (`title / metadata / archived / tags / updated_at`) plus a **collection of files addressed by S3-style relative virtual paths** (no directory entities, with literal `prefix` filtering and optional S3-backed binary assets).
+
+Templates initialize files, Metadata and rules once. The instance keeps its own rules after a template changes or disappears. `memory` limits the inventory to one protected `index.md`. The `agent`, `user` and `workspace` templates start with an editable `AGENTS.md` and set `metadata.role` to the template name. Applications interpret these fields.
+
+Create with `folio_create_case(title="Ada", template="agent")`. See [custom templates](./spec/engine.en.md#templates) for the JSON format and startup options.
+
+A Case can start with zero files (`template: "empty"`). Omitting `template` chooses the Work scaffold. Its three initial files carry the following rules.
 
 - **`index.md`** (the one-page cover): always holds the **final-state** overview and directory—goal, current status, next steps, open questions, and material index. Cannot be deleted, emits a soft warning above `8 KiB`, and uses the same uniform `Read / Write / Edit` tools as every other file.
 - **`golden-order.md`** (the human-intent ledger—named after the Golden Order in *Elden Ring*): strictly **append-only**. Records distilled, aligned human constraints, intent, and trade-offs with original quotes and provenance; never mutated in place—changes append a new entry with `supersedes`.
@@ -36,7 +42,7 @@ Folio is runtime-agnostic, storage-agnostic, and organized cleanly into 4 layers
 | Group | MCP Tools | Summary |
 |---|---|---|
 | Read & Discover | `folio_list` / `folio_search` / `folio_read` | List Cases by recency, list flat files, line-numbered search, read `index.md` by default with line ranges |
-| Case Metadata | `folio_create_case` / `folio_update_case` | Create a Case (scaffolding the 3 first-class files), update `title / archived / tags` |
+| Case Metadata | `folio_create_case` / `folio_update_case` | Create a Case (named template, default Work), update `title / metadata / archived / tags` |
 | Append-Only Ledgers | `folio_add_golden_order` / `folio_append_history` | Append numbered entries to `golden-order.md` (with `supersedes`) and `history.md` respectively |
 | Uniform File Ops | `folio_write_doc` / `folio_edit_doc` / `folio_delete_doc` | Uniform read/write/edit for `index.md` and free docs (CAS + no-reread receipts); delete free docs only |
 
@@ -48,3 +54,13 @@ Folio is runtime-agnostic, storage-agnostic, and organized cleanly into 4 layers
 - [spec/skill.en.md](./spec/skill.en.md) ([简体中文](./spec/skill.md)) — Plugin (Skill) contract: orthogonal `ckpt` / `report` / `curate` Skills and daily habits
 - [spec/testing.en.md](./spec/testing.en.md) ([简体中文](./spec/testing.md)) — End-to-end testing & verification spec: pure-Docker black-box E2E, stateful model-based testing, and tiered gates
 - [adr/README.en.md](./adr/README.en.md) ([简体中文](./adr/README.md)) — Architecture Decision Records (ADRs): key trade-offs and rationale
+
+### Upgrading an existing Vellum store
+
+Use the new image with the same storage settings and schema. Back up the store and stop all writers. Run the following commands before starting the new service. The final check must report zero pending entries. Check counts, versions and guards before reopening writes. On failure, keep writers stopped and restore the backup and previous image. See [ADR-0013](./adr/0013-materialize-templates.en.md).
+
+```bash
+node dist/cli.js migrate-templates --dry-run
+node dist/cli.js migrate-templates --offline
+node dist/cli.js migrate-templates --dry-run
+```

@@ -37,9 +37,11 @@
 为什么体系叫 **Folio**、里面的每个单元叫 **Case**？
 
 - **Folio** 取意硬壳活页文件夹——克制、有序，专门用于承装一件事的完整档案。
-- **Case** 是 Folio 里围绕「一件事」的聚合单元，由极简的案件元数据（`title / archived / tags / updated_at`）和一组**采用 S3 风格相对虚拟路径的文件**（无目录树实体，支持按 `prefix` 过滤与可选 S3 二进制附件）组成。`case_id + filename` 即唯一坐标；一个 Case 底下可以放任意多个文件，**普通文件的命名与格式完全自由**（调研、方案、实验证据、台账、草稿，按需组织，不做多余束缚）。
+- **Case** 是 Folio 里围绕「一件事」的聚合单元，由极简的案件元数据（`title / metadata / archived / tags / updated_at`）和一组**采用 S3 风格相对虚拟路径的文件**（无目录树实体，支持按 `prefix` 过滤与可选 S3 二进制附件）组成。`case_id + filename` 即唯一坐标；一个 Case 底下可以放任意多个文件，**普通文件的命名与格式完全自由**（调研、方案、实验证据、台账、草稿，按需组织，不做多余束缚）。
 
-在一个 Case 里，有且只有 **三个根层一等公民（First-Class Citizens）** 享有服务端护栏：
+Template 在创建时写入文件、Metadata 和规则。修改或删除模板不影响已有实例。`memory` 固定为一个受保护的 `index.md`。`agent`、`user`、`workspace` 各自初始化可编辑的 `AGENTS.md`，默认 `metadata.role` 为模板名。业务含义由应用解释。
+
+Case 可从零个文件开始（`template: "empty"`）。省略 `template` 时使用 Work 骨架，三个初始文件各有以下保护规则。
 
 1. **`index.md`（一页纸封面）**：打开 Case 看到的第一页。永远只写**此刻为真**的最终态总览与材料索引——目标、当前状态、下一步、未决项、文件目录；不可删除，超 `8 KiB` 提示拆分，与自由文件共用同一套 `Read / Write / Edit` 语义。
 2. **`golden-order.md`（人类意图底账——命名取自于《艾尔登法环》中的黄金律法）**：只追加（append-only）。专门记录经整理、理解、对齐后的人类诉求、约束、取舍与纠偏，保留原话与来源，不可原地修改或删除。
@@ -108,7 +110,7 @@ Case 里只存人类和 Agent 都能直接阅读与 diff 的纯文本 / Markdown
 Folio 不人为堆叠多层抽象，直接以「`Case` 元数据 + 平铺 `File` 集合」为核心模型，向上暴露 **10 个语义清晰、贴合大模型原生直觉的 MCP 工具**：
 
 - **读与发现（3 个）**：`folio_list`（按最近活跃度列 Case，或一次列出单 Case 全部平铺文件）、`folio_search`（返回命中行号的全文检索）、`folio_read`（默认读 `index.md`，支持行号区间与 `at_revision` 历史快照）。
-- **Case 元数据（2 个）**：`folio_create_case`（自动建好三个一等公民骨架）、`folio_update_case`（独立管理 `title / archived / tags`，不与文件内容抢版本锁）。
+- **Case 元数据（2 个）**：`folio_create_case`（按模板创建，默认 Work）、`folio_update_case`（独立管理 `title / metadata / archived / tags`，不与文件内容抢版本锁）。
 - **只追加底账（2 个）**：不暴露泛化的 `append(any_file)`，而是分别暴露 **`folio_add_golden_order`**（自动编号 `#n` 并校验 `supersedes`）与 **`folio_append_history`**（自动编号 `#n` 的过程 chunk），让两本底账各司其职、无法误用。
 - **统一文件读写（3 个）**：`folio_write_doc`、`folio_edit_doc`、`folio_delete_doc` 统一覆盖 `index.md` 与所有自由文件（带 `expected_revision` 乐观锁与写后免重读回执；删除仅允许作用于自由文件，保护三个一等公民）。
 

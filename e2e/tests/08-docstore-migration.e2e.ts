@@ -138,6 +138,12 @@ describe("08. Docstore -> Folio Full-Fidelity Migration E2E (Docker)", () => {
       { case_id: "wf-aa1001" },
     );
     expect(filesRes.files).toHaveLength(7);
+    expect((await personalClient.callErr("folio_delete_doc", {
+      case_id: "wf-aa1001", filename: "index.md", expected_revision: 1,
+    })).code).toBe("PROTECTED_FILE");
+    expect((await personalClient.callErr("folio_write_doc", {
+      case_id: "wf-aa1001", filename: "history.md", body: "blocked",
+    })).code).toBe("APPEND_ONLY");
     for (const f of filesRes.files) {
       expect(f.filename).not.toContain("/");
     }

@@ -1,3 +1,4 @@
+import { importedPolicy } from "./templates.js";
 import { closeSync, createReadStream, openSync, readSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { ExportEntryRow, ExportFileRow, Vellum } from "@dandi007/vellum";
@@ -279,7 +280,7 @@ function buildEntryRow(
     title: folder.title || folder.id,
     archived,
     tags,
-    meta: { description: "", pinned: false },
+    meta: { ...importedPolicy(CASE_NAMESPACE), description: "", pinned: false },
     revision: caseRev,
     deletedAt: null,
     createdAt,

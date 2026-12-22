@@ -7,6 +7,10 @@
 
 ---
 
+接手未知 Case 时先用 `folio_list(case_id)`，按文件名选读，文件清单可以为空。以下 Work 流程仅适用于有受保护封面和只追加账本的 Work Case。不要自动补建缺失的封面或账本。
+
+增删文件前通过 `folio_list(case_id)` 查看 `fixed_files` 和文件的 `rule`。模板名只说明创建来源。
+
 ## 1. 边界定位
 
 - **纯 Skill 分发**：Plugin 与具体 Agent Runtime 解耦，仅向外部 Agent 提供按需加载的 Skill（方法论与操作指引），不引入客户端生命周期 Hook、Session 绑定或执行循环控制。

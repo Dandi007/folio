@@ -5,7 +5,7 @@ Use `report` to recover context from a Folio **Case**, verify key claims against
 ## 1. Progressive Read-Only Inspection
 
 1. **Locate the Case**: If `case_id` is unknown, find it with `folio_search` or `folio_list` (pass `include_archived: true` when looking up older or closed work).
-2. **Read the cover first**: Call `folio_read(case_id)` to read the one-page `index.md`, and call `folio_list(case_id)` when you need Case metadata (`title`, `archived`, `tags`, `updated_at`) or the flat file inventory.
+2. **Check the inventory**: Call `folio_list(case_id)`. Read `index.md` first if present. Otherwise select relevant files by name or report that the Case has no files. Use ledger guidance only for files with `rule: "append_only"`.
 3. **Selectively load constraints and evidence**:
    - Read `golden-order.md` whenever assessing goal alignment, trade-offs, delivery quality, or preparing to continue execution.
    - Use `folio_search(q, case_id)` + `folio_read(case_id, filename, start_line, end_line)` to read only the sections needed for the current question—never dump the entire Case into context by default.
