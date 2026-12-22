@@ -58,7 +58,7 @@
 |---|---|
 | **01. 完整读写删改闭环（CRUD）** | `folio_create_case` 骨架生成与 `tags` 小写去重；`folio_update_case` 独立递增 Case `revision` 不影响 `index.md`；新建同名文件不传 `expected_revision` 返 `REVISION_CONFLICT`；写后复用回执 `revision` 连续链式 `folio_edit_doc` 免重读；多条 `edits` 局部失败整次原子回滚；`EDIT_AMBIGUOUS` 精确返回 1-based 命中行号（含跨行）；大文件默认截断（400 行 / 32 KiB + `has_more`）与区间续读；`at_revision` 历史快照（含删除后回溯与删后同名重建）；空文件、Emoji、CRLF 边界。 |
 | **02. 一等公民硬写门与输入护栏** | `index.md` 精确测 **`8192` UTF-8 字节（多字节中文）无警告 vs `8193` 字节成功且带 `INDEX_TOO_LARGE`**；删 `index.md` 返 `PROTECTED_FILE`；`golden-order.md` 自动 `#1/#2/#3`、`supersedes` 合法与越界返 `SUPERSEDES_NOT_FOUND`；`history.md` 自动 `#1/#2`；对两本底账调 `write / edit / delete` 全返 `APPEND_ONLY`；非法文件名矩阵（`/`、`\`、`.`、`..`、控制字符、空串、>255 字符）、非法标题与超单文件上限（`1 MiB`）均返 `INVALID_INPUT`。 |
-| **03. 列表排序、显式归档与中英文检索** | `folio_list` 默认隐藏已归档、按 `updated_at` 严格倒序、`include_archived`、`updated_since` 边界、`tag` 大小写无关、`limit + cursor` 稳定翻页无重无漏；`INV-4`（对 `archived: true` Case 写/改/删/追加文件均刷新 `updated_at` 但不取消归档）；`folio_search` 覆盖四类文件、返回精确 1-based 命中行号、支持 **1–2 汉字短词**与 ≥3 字中文词、特殊 FTS 字符（`C++`、`"quote"`、`AND`、`*`）不崩、改删后索引实时同步、归档默认不可搜。 |
+| **03. 列表排序、显式归档与中英文检索** | `folio_list` 默认隐藏已归档、按 `updated_at` 严格倒序、`include_archived`、`updated_since` 边界、`tag` 大小写无关、`limit + cursor` 稳定翻页无重无漏；`INV-4`（对 `archived: true` Case 写/改/删/追加文件均刷新 `updated_at` 但不取消归档）；`folio_search` 覆盖四类文件、返回精确 1-based 命中行号、支持 **1–2 汉字短词**与 ≥3 字中文词、特殊 FTS 字符（`C++`、`"quote"`、`AND`、`*`）不崩、改删后索引实时同步、归档默认不可搜。  通过 HTTP 和 MCP 验证分页前发现、保留同级字段、null 删除、数组替换及过期 revision 拒写。 |
 | **04. 真实多客户端并发与 CAS** | ≥10 独立客户端并发以同一 `expected_revision` 写/改同一文件或 `folio_update_case` → **严格 1 胜 + N-1 `REVISION_CONFLICT`**；≥16 独立客户端并发追加 `golden-order.md` 与 `history.md` → 全部成功且 `#1..#N` **严格连续无重号、无跳号**；同 Case 下并发写不同自由文件全部成功互不阻塞。 |
 | **05. 多租户零泄漏与鉴权安全** | 缺头/错格式/未知/过期/已吊销 Bearer Token 一律 HTTP `401`；原始存储文件（`.db` / `-wal` / `-shm`）字节流扫描断言**零明文 Token**；跨租户零泄漏（`folio_list`、`folio_search`、持对方真实 `case_id` 直调全部 10 工具全被拒，源租户数据零变动）；只读凭据 `tools/list` 仅暴露 3 读工具、直调 7 写工具全返 `FORBIDDEN`；同租户多 Actor 交替写入准确记录 `created_by / updated_by` 与快照归属。 |
 | **06. 协议容错与多 Agent 交接闭环** | `/healthz` 无鉴权存活；`initialize` 指令含 `index.md` 引导；畸形 JSON / 错参 / 缺参返回规范错误且不崩服；模拟 Agent A 建 Case → 写调研 → 记 Golden Order → 执行 `ckpt`（记 History + 刷 `index.md`）→ 冷启动 Agent B 仅靠渐进读取接手并推进。 |
@@ -74,6 +74,7 @@
 - 在测试侧维护一个极简纯内存参考模型（Reference Oracle：`Map<caseId, CaseModel>`），编码 `Case`、`File`、版本号、历史快照、归档态与账本编号的理想语义；
 - 随机生成 **50–200 步交错命令序列**（涵盖创建、改元数据、写/局部 edit/删自由文件、写 `index.md`、追加两本底账、回溯 `at_revision`、归档、检索与列表），每一步同时驱动真实 Docker `folio-server` 与内存模型并逐态比对；
 - 任何状态偏差由框架自动 **shrink（缩减）** 为最短复现命令序列并输出，专治 AI 实现中的隐蔽状态机 Bug。
+
 
 ### 4.3 定点变异校验（Targeted Mutation Check）
 

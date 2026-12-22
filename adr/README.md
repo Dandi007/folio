@@ -21,3 +21,4 @@
 | [0008](./0008-virtual-paths-and-s3-binary-files.md) | S3 风格相对虚拟路径与 S3 兼容协议二进制文件支持 | Accepted |
 | [0009](./0009-case-metadata.md) | Case 自定义 Metadata | Accepted |
 | [0010](./0010-work-scaffold.md) | 仅在创建时应用 Work 骨架 | Accepted |
+| [0011](./0011-metadata-patch.md) | Metadata 局部更新 | Accepted |

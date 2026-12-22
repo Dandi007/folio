@@ -20,6 +20,7 @@ import {
   HISTORY_FILENAME,
   INDEX_FILENAME,
   normalizeIsoTimestamp,
+  mergeMetadata,
   normalizeTags,
   parseEntryNumbers,
   renderGoldenOrderEntry,
@@ -757,6 +758,7 @@ export class FolioService {
       title?: string;
       description?: string;
       pinned?: boolean;
+      metadata_patch?: Record<string, unknown>;
       metadata?: Record<string, unknown>;
       archived?: boolean;
       tags?: string[];
@@ -783,6 +785,18 @@ export class FolioService {
     }
 
     const metaMerge: Record<string, unknown> = {};
+    if (params.metadata_patch !== undefined) {
+      if (params.metadata !== undefined) {
+        throw new FolioError("INVALID_INPUT", "Use either metadata_patch or metadata");
+      }
+      // Bind the patch to the snapshot we read. Vellum checks again at commit.
+      if (params.expected_revision !== resolved.entry.revision) {
+        throw new FolioError("REVISION_CONFLICT", "Case revision mismatch", {
+          current_revision: resolved.entry.revision,
+        });
+      }
+      metaMerge["metadata"] = mergeMetadata(resolved.entry.meta?.["metadata"], params.metadata_patch);
+    }
     if (params.metadata !== undefined) metaMerge["metadata"] = params.metadata;
     if (nextDescription !== undefined) metaMerge["description"] = nextDescription;
     if (params.pinned !== undefined) metaMerge["pinned"] = params.pinned;
